@@ -1,4 +1,4 @@
-@startuml
+@startuml PayLink_ER
 title PayLink - ER Diagram (PostgreSQL)
 hide circle
 skinparam linetype ortho
@@ -95,8 +95,10 @@ entity ledger_entries {
   * amount : NUMERIC(12,2)
   * created_at : TIMESTAMPTZ
   top_up_method : VARCHAR(20)
+  idempotency_key : VARCHAR(100)
 }
 note right of ledger_entries
+  UNIQUE (wallet_id, idempotency_key)   -- a top-up request is applied once per wallet
   CHECK ((wallet_id IS NOT NULL)::int + (system_account_id IS NOT NULL)::int = 1)
   CHECK entry_type IN ('TopUp','Hold','Release','Charge','FeeIncome','Commission','RefundCredit')
   CHECK bucket IN ('Available','Held')
@@ -110,6 +112,7 @@ note right of ledger_entries
   A commission is two rows: + on the agent wallet, - on the system account;
   commissions.ledger_entry_id points to the agent's credit row.
   amount <> 0 stays, so a payment with fee 0 writes no FeeIncome and no Commission rows.
+  idempotency_key is set on TopUp rows only (NULL elsewhere; NULLs never collide in the UNIQUE).
 end note
 
 ' ---------- Billers and fees ----------
