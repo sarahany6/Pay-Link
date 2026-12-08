@@ -37,6 +37,7 @@ from app.modules.accounts_wallet.services.exceptions import (
     WalletModuleError,
     WalletNotFound,
 )
+from app.shared.auth.password import hash_password
 from app.shared.database import Base
 
 D = Decimal
@@ -49,6 +50,7 @@ def count(session, model, **filters):
 @pytest.fixture
 def support(session):
     user = User(
+        password_hash=hash_password("TestPassword123!"),
         role="SupportEmployee",
         full_name="Support Employee",
         phone_number="01000000004",
@@ -167,6 +169,7 @@ def test_request_must_come_from_a_customer_with_a_wallet(
 
 def test_customer_without_a_wallet_is_reported(session, basic_level, payment):
     user = User(
+        password_hash=hash_password("TestPassword123!"),
         role="Customer",
         full_name="No Wallet",
         phone_number="01000000008",
@@ -315,6 +318,7 @@ def test_only_a_support_employee_can_decide(
 
 def test_an_admin_cannot_decide(session, requested):
     admin = User(
+        password_hash=hash_password("TestPassword123!"),
         role="Admin",
         full_name="Admin",
         phone_number="01000000005",
@@ -476,6 +480,7 @@ def committed(engine, make_payment_fn):
         s.add(level)
         s.flush()
         customer = User(
+            password_hash=hash_password("TestPassword123!"),
             role="Customer",
             full_name="Concurrent Customer",
             phone_number="01000000009",
@@ -483,6 +488,7 @@ def committed(engine, make_payment_fn):
             verification_level_id=level.id,
         )
         support = User(
+            password_hash=hash_password("TestPassword123!"),
             role="SupportEmployee",
             full_name="Support",
             phone_number="01000000010",

@@ -17,6 +17,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from app.shared.auth.password import hash_password
+
 ROOT = str(Path(__file__).resolve().parents[4])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -80,6 +82,7 @@ def basic_level(session):
     return level
 
 
+
 @pytest.fixture
 def customer(session, basic_level):
     user = User(
@@ -87,12 +90,12 @@ def customer(session, basic_level):
         full_name="Test Customer",
         phone_number="01000000001",
         email="customer@example.com",
+        password_hash=hash_password("TestPassword123!"),
         verification_level_id=basic_level.id,
     )
     session.add(user)
     session.flush()
     return user
-
 
 @pytest.fixture
 def wallet(session, customer):
@@ -102,6 +105,7 @@ def wallet(session, customer):
     return wallet
 
 
+
 @pytest.fixture
 def other_wallet(session, basic_level):
     user = User(
@@ -109,6 +113,7 @@ def other_wallet(session, basic_level):
         full_name="Other Customer",
         phone_number="01000000002",
         email="other@example.com",
+        password_hash=hash_password("TestPassword123!"),
         verification_level_id=basic_level.id,
     )
     session.add(user)
@@ -118,7 +123,6 @@ def other_wallet(session, basic_level):
     session.flush()
     return wallet
 
-
 @pytest.fixture
 def agent(session):
     user = User(
@@ -126,6 +130,7 @@ def agent(session):
         full_name="Test Agent",
         phone_number="01000000003",
         email="agent@example.com",
+        password_hash=hash_password("TestPassword123!"),
         shop_name="Test Shop",
         terminal_id="TERM-0001",
     )

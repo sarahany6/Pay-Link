@@ -24,6 +24,7 @@ from app.modules.accounts_wallet.services.exceptions import (
     WalletModuleError,
     WalletNotFound,
 )
+from app.shared.auth.password import hash_password
 from app.shared.database import Base
 
 D = Decimal
@@ -271,6 +272,7 @@ def committed_wallet(engine):
         s.add(level)
         s.flush()
         user = User(
+            password_hash=hash_password("TestPassword123!"),
             role="Customer",
             full_name="Concurrent Customer",
             phone_number="01000000009",
