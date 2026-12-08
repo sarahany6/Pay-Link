@@ -1,5 +1,7 @@
+
 @startuml PayLink_ER
 title PayLink - ER Diagram (PostgreSQL)
+
 hide circle
 skinparam linetype ortho
 skinparam shadowing false
@@ -7,23 +9,35 @@ skinparam nodesep 40
 skinparam ranksep 50
 
 legend top left
-  * = NOT NULL.  PK/FK/UQ = primary / foreign / unique key.
-  Money = NUMERIC(12,2), currency EGP. Percentages = NUMERIC(5,2) (1.50 = 1.5%).
-  Enumerations are CHECK constraints, not tables. IDs are BIGINT identity.
-  NOT stored (derived): wallet available/held balance, system fee income,
-  payment total = bill_amount + fee. Use SUM over ledger_entries.
+  * = NOT NULL. PK/FK/UQ = primary / foreign / unique key.
+  Money = NUMERIC(12,2), currency EGP.
+  Percentages = NUMERIC(5,2) (1.50 = 1.5%).
+  Enumerations are CHECK constraints, not tables.
+  IDs are BIGINT identity.
+
+  NOT stored (derived):
+  - Wallet available/held balance
+  - System fee income
+  - Payment total = bill_amount + fee
+
+  Wallet balances are calculated using SUM over ledger_entries.
 endlegend
 
-' ---------- People ----------
+' ==================================================
+' PEOPLE
+' ==================================================
+
 entity verification_levels {
   * id : BIGINT <<PK>>
   --
   * name : VARCHAR(30) <<UQ>>
   * daily_limit : NUMERIC(12,2)
 }
+
 note right of verification_levels
   CHECK (daily_limit > 0)
 end note
+
 
 entity users {
   * id : BIGINT <<PK>>
@@ -32,6 +46,7 @@ entity users {
   * full_name : VARCHAR(100)
   * phone_number : VARCHAR(20) <<UQ>>
   * email : VARCHAR(150) <<UQ>>
+  * password_hash : VARCHAR(255)
   * status : VARCHAR(10) = 'Active'
   blocked_until : TIMESTAMPTZ
   block_reason : VARCHAR(255)
@@ -39,31 +54,75 @@ entity users {
   shop_name : VARCHAR(100)
   terminal_id : VARCHAR(30) <<UQ>>
 }
+
 note right of users
-  CHECK role IN ('Customer','Agent','Admin','SupportEmployee')
+  CHECK role IN (
+    'Customer',
+    'Agent',
+    'Admin',
+    'SupportEmployee'
+  )
+
   CHECK status IN ('Active','Blocked')
-  CHECK (status='Blocked' OR (blocked_until IS NULL AND block_reason IS NULL))
-  CHECK (role='Customer') = (verification_level_id IS NOT NULL)
-  CHECK (role='Agent') = (shop_name IS NOT NULL AND terminal_id IS NOT NULL)
-  CHECK (role='Agent' OR (shop_name IS NULL AND terminal_id IS NULL))
+
+  CHECK (
+    status='Blocked'
+    OR (
+      blocked_until IS NULL
+      AND block_reason IS NULL
+    )
+  )
+
+  CHECK (role='Customer')
+    = (verification_level_id IS NOT NULL)
+
+  CHECK (role='Agent')
+    = (
+      shop_name IS NOT NULL
+      AND terminal_id IS NOT NULL
+    )
+
+  CHECK (
+    role='Agent'
+    OR (
+      shop_name IS NULL
+      AND terminal_id IS NULL
+    )
+  )
+
+  password_hash stores the hashed password,
+  never the original password.
 end note
 
-' ---------- Wallet and ledger ----------
+
+' ==================================================
+' WALLET AND LEDGER
+' ==================================================
+
 entity wallets {
   * id : BIGINT <<PK>>
   --
   * user_id : BIGINT <<FK,UQ>>
   * currency : CHAR(3) = 'EGP'
 }
+
 note right of wallets
   CHECK (currency = 'EGP')
+  UNIQUE (user_id)
+
+  One wallet per user.
+  Balance is NOT stored here.
+  Available and Held balances are
+  calculated using SUM over ledger_entries.
 end note
+
 
 entity system_accounts {
   * id : BIGINT <<PK>>
   --
   * name : VARCHAR(50) <<UQ>>
 }
+
 
 entity audit_records {
   * id : BIGINT <<PK>>
@@ -75,12 +134,19 @@ entity audit_records {
   performed_by_user_id : BIGINT <<FK>>
   payment_id : BIGINT <<FK>>
 }
+
 note right of audit_records
-  CHECK (length(trim(who)) > 0 AND length(trim(why)) > 0)
-  performed_by_user_id NULL for system actors
-  (Scheduler, callbacks, retries)
-  payment_id is NULL for admin actions
+  CHECK (
+    length(trim(who)) > 0
+    AND length(trim(why)) > 0
+  )
+
+  performed_by_user_id NULL for system actors:
+  Scheduler, callbacks, retries.
+
+  payment_id is NULL for admin actions.
 end note
+
 
 entity ledger_entries {
   * id : BIGINT <<PK>>
@@ -97,25 +163,69 @@ entity ledger_entries {
   top_up_method : VARCHAR(20)
   idempotency_key : VARCHAR(100)
 }
+
 note right of ledger_entries
-  UNIQUE (wallet_id, idempotency_key)   -- a top-up request is applied once per wallet
-  CHECK ((wallet_id IS NOT NULL)::int + (system_account_id IS NOT NULL)::int = 1)
-  CHECK entry_type IN ('TopUp','Hold','Release','Charge','FeeIncome','Commission','RefundCredit')
+  UNIQUE (wallet_id, idempotency_key)
+
+  CHECK (
+    (wallet_id IS NOT NULL)::int
+    + (system_account_id IS NOT NULL)::int = 1
+  )
+
+  CHECK entry_type IN (
+    'TopUp',
+    'Hold',
+    'Release',
+    'Charge',
+    'FeeIncome',
+    'Commission',
+    'RefundCredit'
+  )
+
   CHECK bucket IN ('Available','Held')
-  CHECK (amount <> 0)   -- signed
-  CHECK (system_account_id IS NULL OR bucket = 'Available')
-  CHECK (top_up_method IS NULL OR top_up_method IN ('SimulatedCard','AgentCash'))
-  CHECK (top_up_method IS NOT NULL) = (entry_type = 'TopUp')
-  CHECK COALESCE(top_up_method = 'AgentCash', false) = (agent_id IS NOT NULL)
-  Balance = SUM(amount) per wallet and bucket
-  Hold and Release are two rows each (Available and Held, opposite signs).
-  A commission is two rows: + on the agent wallet, - on the system account;
-  commissions.ledger_entry_id points to the agent's credit row.
-  amount <> 0 stays, so a payment with fee 0 writes no FeeIncome and no Commission rows.
-  idempotency_key is set on TopUp rows only (NULL elsewhere; NULLs never collide in the UNIQUE).
+  CHECK (amount <> 0)
+
+  CHECK (
+    system_account_id IS NULL
+    OR bucket = 'Available'
+  )
+
+  CHECK (
+    top_up_method IS NULL
+    OR top_up_method IN ('SimulatedCard','AgentCash')
+  )
+
+  CHECK (top_up_method IS NOT NULL)
+    = (entry_type = 'TopUp')
+
+  CHECK (
+    COALESCE(top_up_method = 'AgentCash', false)
+    = (agent_id IS NOT NULL)
+  )
+
+  Balance = SUM(amount) per wallet and bucket.
+
+  Hold and Release are two rows each:
+  Available and Held, opposite signs.
+
+  Commission is two rows:
+  + on the agent wallet
+  - on the system account.
+
+  commissions.ledger_entry_id points
+  to the agent credit row.
+
+  A fee of 0 writes no FeeIncome
+  and no Commission rows.
+
+  idempotency_key is set on TopUp rows only.
 end note
 
-' ---------- Billers and fees ----------
+
+' ==================================================
+' BILLERS AND FEES
+' ==================================================
+
 entity billers {
   * id : BIGINT <<PK>>
   --
@@ -123,6 +233,7 @@ entity billers {
   * integration_key : VARCHAR(50) <<UQ>>
   * is_active : BOOLEAN = true
 }
+
 
 entity fee_rules {
   * id : BIGINT <<PK>>
@@ -138,15 +249,31 @@ entity fee_rules {
   promotion_start : DATE
   promotion_end : DATE
 }
+
 note right of fee_rules
-  CHECK fee_type IN ('Fixed','Percentage','Tiered')
+  CHECK fee_type IN (
+    'Fixed',
+    'Percentage',
+    'Tiered'
+  )
+
   Fixed => fixed_amount NOT NULL
+
   Percentage => percentage NOT NULL
-  Tiered => tier_threshold, low_tier_fee, high_tier_fee NOT NULL
+
+  Tiered => tier_threshold,
+  low_tier_fee, high_tier_fee NOT NULL
+
   CHECK all amounts/percentage >= 0
-  CHECK (promotion_start IS NULL) = (promotion_end IS NULL)
+
+  CHECK (
+    (promotion_start IS NULL)
+    = (promotion_end IS NULL)
+  )
+
   CHECK (promotion_end >= promotion_start)
 end note
+
 
 entity biller_services {
   * id : BIGINT <<PK>>
@@ -159,13 +286,25 @@ entity biller_services {
   * max_amount : NUMERIC(12,2)
   * required_fields : JSONB = '[]'
 }
+
 note right of biller_services
   UNIQUE (biller_id, name)
-  CHECK (min_amount >= 0 AND max_amount >= min_amount)
-  CHECK (jsonb_typeof(required_fields) = 'array')
+
+  CHECK (
+    min_amount >= 0
+    AND max_amount >= min_amount
+  )
+
+  CHECK (
+    jsonb_typeof(required_fields) = 'array'
+  )
 end note
 
-' ---------- Payments ----------
+
+' ==================================================
+' FRAUD RULES AND PAYMENTS
+' ==================================================
+
 entity fraud_rules {
   * id : BIGINT <<PK>>
   --
@@ -177,11 +316,25 @@ entity fraud_rules {
   min_amount : NUMERIC(12,2)
   max_amount : NUMERIC(12,2)
 }
+
 note right of fraud_rules
-  CHECK rule_type IN ('DailyLimit','VelocityLimit','BlockedAccount','SingleAmountLimit')
-  VelocityLimit => max_payments, window_seconds, block_minutes NOT NULL (> 0)
-  SingleAmountLimit => min_amount, max_amount NOT NULL, max >= min
+  CHECK rule_type IN (
+    'DailyLimit',
+    'VelocityLimit',
+    'BlockedAccount',
+    'SingleAmountLimit'
+  )
+
+  VelocityLimit =>
+  max_payments, window_seconds,
+  block_minutes NOT NULL and > 0
+
+  SingleAmountLimit =>
+  min_amount, max_amount NOT NULL
+
+  CHECK max_amount >= min_amount
 end note
+
 
 entity payments {
   * id : BIGINT <<PK>>
@@ -202,15 +355,39 @@ entity payments {
   next_requery_at : TIMESTAMPTZ
   * created_at : TIMESTAMPTZ
 }
+
 note right of payments
   UNIQUE (customer_id, idempotency_key)
-  CHECK state IN ('Initiated','FundsHeld','SentToBiller','Completed','Failed','Unknown','Rejected','Refunded')
-  CHECK (bill_amount > 0 AND fee >= 0 AND requery_count >= 0)
-  CHECK (rejected_by_fraud_rule_id IS NULL OR state = 'Rejected')
-  NO total column (= bill_amount + fee)
-  State changes run under a row lock (SELECT ... FOR UPDATE)
-  so two events cannot both release the same hold.
+
+  CHECK state IN (
+    'Initiated',
+    'FundsHeld',
+    'SentToBiller',
+    'Completed',
+    'Failed',
+    'Unknown',
+    'Rejected',
+    'Refunded'
+  )
+
+  CHECK (
+    bill_amount > 0
+    AND fee >= 0
+    AND requery_count >= 0
+  )
+
+  CHECK (
+    rejected_by_fraud_rule_id IS NULL
+    OR state = 'Rejected'
+  )
+
+  NO total column.
+  Payment total = bill_amount + fee.
+
+  State changes run under row lock
+  (SELECT ... FOR UPDATE).
 end note
+
 
 entity payment_state_changes {
   * id : BIGINT <<PK>>
@@ -222,11 +399,19 @@ entity payment_state_changes {
   * trigger_source : VARCHAR(60)
   reason : VARCHAR(255)
 }
+
 note right of payment_state_changes
-  CHECK from_state/to_state IN (the 8 payment states)
-  CHECK (from_state IS NULL OR from_state <> to_state)
+  CHECK from_state/to_state IN
+  the 8 payment states.
+
+  CHECK (
+    from_state IS NULL
+    OR from_state <> to_state
+  )
+
   FK ON DELETE CASCADE
 end note
+
 
 entity commissions {
   * id : BIGINT <<PK>>
@@ -238,10 +423,18 @@ entity commissions {
   * amount : NUMERIC(12,2)
   * credited_at : TIMESTAMPTZ
 }
+
 note right of commissions
-  CHECK (rate BETWEEN 0 AND 100 AND amount >= 0)
-  No row when the payment fee is 0.
+  CHECK (rate BETWEEN 0 AND 100)
+  CHECK (amount >= 0)
+
+  No row when payment fee is 0.
 end note
+
+
+' ==================================================
+' REFUNDS
+' ==================================================
 
 entity refunds {
   * id : BIGINT <<PK>>
@@ -257,14 +450,39 @@ entity refunds {
   decided_at : TIMESTAMPTZ
   decision_reason : VARCHAR(255)
 }
+
 note right of refunds
-  CHECK status IN ('Requested','Approved','Rejected')
+  CHECK status IN (
+    'Requested',
+    'Approved',
+    'Rejected'
+  )
+
   CHECK (amount > 0)
-  CHECK (status='Requested') = (decided_at IS NULL AND decided_by_user_id IS NULL)
-  CHECK (credit_ledger_entry_id IS NULL OR status='Approved')
-  Approved + NULL credit entry = credit pending retry (US-27)
-  Payment stays Completed
+
+  CHECK (
+    (status='Requested')
+    = (
+      decided_at IS NULL
+      AND decided_by_user_id IS NULL
+    )
+  )
+
+  CHECK (
+    credit_ledger_entry_id IS NULL
+    OR status='Approved'
+  )
+
+  Approved + NULL credit entry
+  means credit pending retry.
+
+  Payment stays Completed.
 end note
+
+
+' ==================================================
+' NOTIFICATIONS
+' ==================================================
 
 entity notifications {
   * id : BIGINT <<PK>>
@@ -278,14 +496,29 @@ entity notifications {
   * created_at : TIMESTAMPTZ
   last_attempt_at : TIMESTAMPTZ
 }
+
 note right of notifications
   CHECK channel IN ('SMS','Push','Email')
-  CHECK status IN ('Pending','Sent','Undelivered')
+
+  CHECK status IN (
+    'Pending',
+    'Sent',
+    'Undelivered'
+  )
+
   CHECK (attempts BETWEEN 0 AND 3)
-  CHECK (status <> 'Undelivered' OR attempts = 3)
+
+  CHECK (
+    status <> 'Undelivered'
+    OR attempts = 3
+  )
 end note
 
-' ---------- Settlement and reconciliation ----------
+
+' ==================================================
+' SETTLEMENT AND RECONCILIATION
+' ==================================================
+
 entity settlement_files {
   * id : BIGINT <<PK>>
   --
@@ -294,9 +527,11 @@ entity settlement_files {
   * business_date : DATE
   * received_at : TIMESTAMPTZ
 }
+
 note right of settlement_files
   UNIQUE (biller_id, file_name)
 end note
+
 
 entity settlement_lines {
   * id : BIGINT <<PK>>
@@ -306,11 +541,15 @@ entity settlement_lines {
   * amount : NUMERIC(12,2)
   * status : VARCHAR(30)
 }
+
 note right of settlement_lines
-  payment_reference is NOT an FK:
-  the file may list payments PayLink lacks
+  payment_reference is NOT an FK.
+  The settlement file may list payments
+  that PayLink does not have.
+
   CHECK (amount >= 0)
 end note
+
 
 entity reconciliation_reports {
   * id : BIGINT <<PK>>
@@ -319,6 +558,7 @@ entity reconciliation_reports {
   * run_date : DATE
   * generated_at : TIMESTAMPTZ
 }
+
 
 entity reconciliation_differences {
   * id : BIGINT <<PK>>
@@ -331,48 +571,94 @@ entity reconciliation_differences {
   settlement_status : VARCHAR(30)
   * reviewed : BOOLEAN = false
 }
+
 note right of reconciliation_differences
-  CHECK difference_type IN ('MissingInPayLink','MissingInSettlement','StatusMismatch')
-  MissingInPayLink => payment_id, paylink_state NULL
-  other types => payment_id NOT NULL
-  CHECK paylink_state IN (the 8 payment states) OR NULL
+  CHECK difference_type IN (
+    'MissingInPayLink',
+    'MissingInSettlement',
+    'StatusMismatch'
+  )
+
+  MissingInPayLink =>
+  payment_id and paylink_state NULL.
+
+  Other types => payment_id NOT NULL.
+
+  CHECK (
+    paylink_state IN (the 8 payment states)
+    OR paylink_state IS NULL
+  )
 end note
 
-' ---------- Relationships ----------
+
+' ==================================================
+' RELATIONSHIPS
+' ==================================================
+
 verification_levels ||--o{ users : has
+
 users ||--o| wallets : owns
+
 wallets ||--o{ ledger_entries : records
+
 system_accounts ||--o{ ledger_entries : records
+
 users |o--o{ ledger_entries : collects cash top-up
+
 payments |o--o{ ledger_entries : moves money for
+
 audit_records ||--o{ ledger_entries : audits
+
 users |o--o{ audit_records : performed by
+
 payments |o--o{ audit_records : concerns
 
+
 billers ||--|{ biller_services : offers
+
 fee_rules ||--o{ biller_services : prices
 
-users ||--o{ payments : makes (customer)
-users |o--o{ payments : processes (agent)
+
+users ||--o{ payments : makes customer
+
+users |o--o{ payments : processes agent
+
 biller_services ||--o{ payments : paid through
+
 fraud_rules |o--o{ payments : rejects
+
 payments ||--|{ payment_state_changes : history
 
+
 payments ||--o| commissions : earns
-users ||--o{ commissions : receives (agent)
+
+users ||--o{ commissions : receives agent
+
 ledger_entries ||--o| commissions : credited by
 
+
 payments ||--o{ refunds : refund requests
-users ||--o{ refunds : requests (customer)
-users |o--o{ refunds : decides (support)
+
+users ||--o{ refunds : requests customer
+
+users |o--o{ refunds : decides support
+
 ledger_entries |o--o| refunds : credited by
 
+
 users ||--o{ notifications : receives
+
 payments |o--o{ notifications : about
 
+
 billers ||--o{ settlement_files : sends
+
 settlement_files ||--o{ settlement_lines : lists
+
 settlement_files ||--o| reconciliation_reports : reconciled in
+
 reconciliation_reports ||--o{ reconciliation_differences : flags
+
 payments |o--o{ reconciliation_differences : concerns
+
 @enduml
