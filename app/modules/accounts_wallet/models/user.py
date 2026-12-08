@@ -54,6 +54,9 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(100))
     phone_number: Mapped[str] = mapped_column(String(20), unique=True)
     email: Mapped[str] = mapped_column(String(150), unique=True)
+    # Hashed password used for user authentication.
+    # The original password must never be stored.
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(
         String(10), default="Active", server_default=text("'Active'")
     )

@@ -1,12 +1,13 @@
-"""Audit records for money movements and admin actions.
+"""Audit records: who did what, when and why, for every money movement.
 
-Transaction rule: this service only flushes. It never commits and never rolls
-back the caller's transaction. The insert runs inside a savepoint, so a
-database rejection undoes only the audit row and the session stays usable.
+Transaction ownership: this service only flushes. It never commits or rolls
+back the caller's transaction. The insert runs inside a SAVEPOINT, so if the
+database refuses the row, only that insert is undone and the caller's session
+stays usable (the caller decides whether to roll back everything).
 
-Every ledger row needs an existing audit record (ledger_entries.audit_record_id
-is NOT NULL), so the money services call record_audit first and reuse the
-returned record's id for all rows of one operation.
+The ledger service links every ledger row to one audit record
+(ledger_entries.audit_record_id is NOT NULL), so a money movement cannot be
+written without one.
 """
 
 from datetime import UTC, datetime
@@ -14,27 +15,26 @@ from datetime import UTC, datetime
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.modules.accounts_wallet.models.audit_record import AuditRecord
+from app.modules.accounts_wallet.models import AuditRecord
 from app.modules.accounts_wallet.services.exceptions import (
-    AuditValidationError,
-    AuditWriteError,
+    AuditRecordError,
+    InvalidAuditData,
 )
 
-# Column lengths of audit_records.
-MAX_ACTION_LENGTH = 100
-MAX_WHO_LENGTH = 100
-MAX_WHY_LENGTH = 255
+MAX_ACTION = 100  # audit_records.action VARCHAR(100)
+MAX_WHO = 100  # audit_records.who VARCHAR(100)
+MAX_WHY = 255  # audit_records.why VARCHAR(255)
 
 
-def _clean_text(field: str, value: str, max_length: int) -> str:
+def _clean(name: str, value: str, max_length: int) -> str:
     if not isinstance(value, str):
-        raise AuditValidationError(f"{field} must be a string")
-    cleaned = value.strip()
-    if not cleaned:
-        raise AuditValidationError(f"{field} must not be blank")
-    if len(cleaned) > max_length:
-        raise AuditValidationError(f"{field} must be at most {max_length} characters")
-    return cleaned
+        raise InvalidAuditData(f"{name} must be text")
+    value = value.strip()
+    if not value:
+        raise InvalidAuditData(f"{name} must not be blank")
+    if len(value) > max_length:
+        raise InvalidAuditData(f"{name} must be at most {max_length} characters")
+    return value
 
 
 def record_audit(
@@ -47,23 +47,26 @@ def record_audit(
     payment_id: int | None = None,
     occurred_at: datetime | None = None,
 ) -> AuditRecord:
-    """Store one audit record and return it with its id populated.
+    """Create one audit record and return it (flushed, so it has an id).
 
-    performed_by_user_id is None for system actors (scheduler, callbacks,
-    retries). payment_id is None for admin actions. occurred_at defaults to
-    the current UTC time; a supplied value must be timezone-aware.
+    action: what happened, e.g. "HoldFunds", "TopUp".
+    who: the actor as text, e.g. "customer:12" or "system:scheduler".
+    why: the reason.
+    performed_by_user_id: the acting user; None for system actors.
+    payment_id: the payment concerned; None for admin actions.
+    occurred_at: timezone-aware time; defaults to now (UTC).
 
-    Raises AuditValidationError for invalid input and AuditWriteError when
-    the database rejects the row.
+    Raises InvalidAuditData for bad input and AuditRecordError if the
+    database refuses the row.
     """
-    action = _clean_text("action", action, MAX_ACTION_LENGTH)
-    who = _clean_text("who", who, MAX_WHO_LENGTH)
-    why = _clean_text("why", why, MAX_WHY_LENGTH)
+    action = _clean("action", action, MAX_ACTION)
+    who = _clean("who", who, MAX_WHO)
+    why = _clean("why", why, MAX_WHY)
 
     if occurred_at is None:
         occurred_at = datetime.now(UTC)
-    elif occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
-        raise AuditValidationError("occurred_at must be timezone-aware")
+    elif occurred_at.tzinfo is None:
+        raise InvalidAuditData("occurred_at must be timezone-aware")
 
     record = AuditRecord(
         action=action,
@@ -78,5 +81,5 @@ def record_audit(
             session.add(record)
             session.flush()
     except SQLAlchemyError as exc:
-        raise AuditWriteError(f"audit record could not be stored: {exc}") from exc
+        raise AuditRecordError("could not store the audit record") from exc
     return record
