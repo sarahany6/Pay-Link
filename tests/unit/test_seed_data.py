@@ -97,3 +97,4 @@ def test_fraud_rules_match_the_brief():
 
 def test_seed_data_has_no_floats():
     assert not any(isinstance(value, float) for value in all_values())
+    
