@@ -56,3 +56,4 @@ def test_result_never_breaks_the_erd_check_rules():
         attempts, status = outcome.attempts, outcome.status
         assert 0 <= attempts <= 3
         assert status != UNDELIVERED or attempts == 3
+        
