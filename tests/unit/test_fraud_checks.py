@@ -211,3 +211,4 @@ def test_incomplete_rule_row_is_rejected():
 
 def replace_active(row):
     return replace(row, is_active=False)
+    
