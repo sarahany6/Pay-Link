@@ -82,7 +82,6 @@ def basic_level(session):
     return level
 
 
-
 @pytest.fixture
 def customer(session, basic_level):
     user = User(
@@ -97,13 +96,13 @@ def customer(session, basic_level):
     session.flush()
     return user
 
+
 @pytest.fixture
 def wallet(session, customer):
     wallet = Wallet(user_id=customer.id)
     session.add(wallet)
     session.flush()
     return wallet
-
 
 
 @pytest.fixture
@@ -122,6 +121,7 @@ def other_wallet(session, basic_level):
     session.add(wallet)
     session.flush()
     return wallet
+
 
 @pytest.fixture
 def agent(session):

@@ -102,11 +102,11 @@ def get_wallet_balance_endpoint(
     try:
         balances = get_wallet_balances(db, wallet_id)
         return WalletBalanceResponse(
-         wallet_id=wallet_id,
-         currency=wallet.currency,
-           available_balance=balances.available,
-          held_balance=balances.held,
-)
+            wallet_id=wallet_id,
+            currency=wallet.currency,
+            available_balance=balances.available,
+            held_balance=balances.held,
+        )
 
     except WalletNotFound:
         raise HTTPException(

@@ -36,4 +36,3 @@ def test_schedule_comes_from_configuration():
         UNKNOWN_SINCE + timedelta(minutes=7)
     )
     assert next_requery_at(UNKNOWN_SINCE, 2, delays_minutes=(2, 7)) is None
-    

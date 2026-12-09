@@ -145,4 +145,3 @@ def top_up(
             raise
         return _replay(original, key, amount, method, agent_id)
     return TopUpResult(entry=entry, created=True)
-

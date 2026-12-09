@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 class Wallet(Base):
     __tablename__ = "wallets"
     __table_args__ = (
-        
+
         CheckConstraint("currency = 'EGP'", name="currency_egp"),
     )
 

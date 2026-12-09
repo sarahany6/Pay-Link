@@ -374,4 +374,3 @@ def _wallet_id_of_user(session: Session, user_id: int) -> int:
     if wallet_id is None:
         raise WalletNotFound(f"user {user_id} has no wallet")
     return wallet_id
-

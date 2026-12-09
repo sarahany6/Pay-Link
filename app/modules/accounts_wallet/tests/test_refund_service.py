@@ -148,7 +148,7 @@ def test_request_rejects_a_naive_time(session, wallet, customer, payment):
             session,
             customer,
             payment,
-            requested_at=datetime(2026, 12, 1, 10, 0),  
+            requested_at=datetime(2026, 12, 1, 10, 0),
         )
 
 

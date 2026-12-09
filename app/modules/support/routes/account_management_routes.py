@@ -125,7 +125,7 @@ def unblock_account_endpoint(
     user_id: TargetUserId,
     db: DBSession,
     actor: SupportActor,
-    request: UnblockAccountRequest | None = None, 
+    request: UnblockAccountRequest | None = None,
 ):
     """Unblock the account. The body is optional; any field in it is rejected."""
     try:

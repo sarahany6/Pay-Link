@@ -286,4 +286,3 @@ def credit_refund(
         refund.credit_ledger_entry_id = entry.id
         session.flush()
     return RefundCreditResult(refund=refund, entry=entry, created=True)
-

@@ -21,6 +21,7 @@ from app.modules.accounts_wallet.services.exceptions import (
 def count(session, model):
     return session.scalar(select(func.count()).select_from(model))
 
+
 def register(session, **kw):
     data = {
         "full_name": "Sara Ahmed",
