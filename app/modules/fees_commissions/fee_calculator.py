@@ -15,8 +15,12 @@ class FeeCalculator:
     def __init__(self, config):
         self.strategies = {}
         for service_type, settings in config["fees"].items():
-            strategy_class = STRATEGY_TYPES[settings["type"]]
-            self.strategies[service_type] = strategy_class(settings)
+            fee_type = settings["type"]
+            if fee_type not in STRATEGY_TYPES:
+                raise ValueError(
+                    f"Unknown fee type '{fee_type}' for service '{service_type}'"
+                )
+            self.strategies[service_type] = STRATEGY_TYPES[fee_type](settings)
         self.promotion = config.get("promotion")
 
     def calculate(self, service_type, amount, biller_key, today):
