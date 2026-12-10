@@ -57,21 +57,21 @@ def test_fixed_ignores_amount(amount):
 # --- Percentage fee (US-16) ---
 
 def test_mobile_200():
-    assert_fee(fee_for("mobile", "200.00", "topupnet"), "3.00")
+    assert_fee(fee_for("mobile", "200.00"), "3.00")
 
 
 def test_mobile_above_minimum():
-    assert_fee(fee_for("mobile", "100.00", "topupnet"), "1.50")
+    assert_fee(fee_for("mobile", "100.00"), "1.50")
 
 
 def test_mobile_minimum():
     # 1.5% of 10.00 is 0.15, so the 1.00 minimum applies.
-    assert_fee(fee_for("mobile", "10.00", "topupnet"), "1.00")
+    assert_fee(fee_for("mobile", "10.00"), "1.00")
 
 
 def test_mobile_rounding_half_up():
     # 1.5% of 333.33 is 4.99995, which rounds up to 5.00.
-    assert_fee(fee_for("mobile", "333.33", "topupnet"), "5.00")
+    assert_fee(fee_for("mobile", "333.33"), "5.00")
 
 
 # --- Tiered fee (US-16) ---
