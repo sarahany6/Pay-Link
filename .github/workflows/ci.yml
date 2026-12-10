@@ -30,14 +30,18 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-
+        
+      - name: Create main database
+        run: |
+          PGPASSWORD=paylink psql -h localhost -p 5433 -U paylink -d paylink_test -c "CREATE DATABASE paylink;"
+     
       - name: Lint
         run: flake8 app tests
 
       - name: Test
         run: pytest
         env:
-          DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test
+          DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink
           TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test
           JWT_SECRET_KEY: ci-only-secret-key-0123456789abcdef
 
