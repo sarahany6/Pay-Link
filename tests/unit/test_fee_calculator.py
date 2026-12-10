@@ -141,3 +141,10 @@ def test_tier_limit_comes_from_config():
 def test_unknown_service_type_raises_clear_error():
     with pytest.raises(ValueError, match="Unknown service type"):
         fee_for("elecricity", "350.00", "electroco")
+
+
+def test_unknown_fee_type_in_config_raises_clear_error():
+    config = make_config()
+    config["fees"]["water"]["type"] = "fixd"
+    with pytest.raises(ValueError, match="Unknown fee type"):
+        FeeCalculator(config)
