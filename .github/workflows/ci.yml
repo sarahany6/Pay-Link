@@ -1,7 +1,9 @@
 name: CI
 
-on: [push, pull_request]
-
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -15,7 +17,7 @@ jobs:
         ports:
           - 5433:5432
         options: >-
-          --health-cmd "pg_isready -U paylink"
+          --health-cmd "pg_isready -U paylink -d paylink_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -28,7 +30,11 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-
+        
+      - name: Create main database
+        run: |
+          PGPASSWORD=paylink psql -h localhost -p 5433 -U paylink -d paylink_test -c "CREATE DATABASE paylink;"
+     
       - name: Lint
         run: flake8 app tests
 
