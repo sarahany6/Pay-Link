@@ -42,4 +42,3 @@ class BillerAdapter(ABC):
     @abstractmethod
     def query_status(self, payment_reference: str) -> BillerResult:
         """Ask the biller what happened to an earlier payment."""
-        
