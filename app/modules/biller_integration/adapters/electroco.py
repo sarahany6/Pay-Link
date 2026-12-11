@@ -9,6 +9,15 @@ from app.modules.biller_integration.adapters.base import (
     BillerAdapter, BillerOutcome, BillerResult, BillerUnavailableError)
 
 
+def _json_or_none(response: httpx.Response) -> dict | None:
+    """Return the JSON object in the answer, or None if it is not one."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 class ElectroCoAdapter(BillerAdapter):
     def __init__(self, config: BillerConfig, transport=None):
         self._client = httpx.Client(
@@ -47,32 +56,26 @@ class ElectroCoAdapter(BillerAdapter):
         except httpx.HTTPError:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="The biller is unreachable")
-        status = None
-        if response.status_code == 200:
-            status = response.json().get("status")
+        data = _json_or_none(response) if response.status_code == 200 else None
+        status = data.get("status") if data else None
         outcomes = {
             "SUCCESS": BillerOutcome.SUCCESS,
             "FAILED": BillerOutcome.FAILED,
         }
         return BillerResult(outcomes.get(status, BillerOutcome.UNKNOWN))
 
-    def _json_or_none(response: httpx.Response) -> dict | None:
-        try:
-            data = response.json()
-        except ValueError:
-            return None
-        return data if isinstance(data, dict) else None
-
     @staticmethod
     def _payment_result(response: httpx.Response) -> BillerResult:
-        if response.status_code == 200:
-            data = response.json()
-            if data.get("status") == "SUCCESS":
-                return BillerResult(
-                    BillerOutcome.SUCCESS,
-                    biller_reference=data.get("biller_reference"))
+        data = _json_or_none(response)
+        if data is None:
+            return BillerResult(
+                BillerOutcome.UNKNOWN, reason="Unreadable biller answer")
+        if response.status_code == 200 and data.get("status") == "SUCCESS":
+            return BillerResult(
+                BillerOutcome.SUCCESS,
+                biller_reference=data.get("biller_reference"))
         if response.status_code == 422:
-            code = response.json().get("code")
+            code = data.get("code")
             return BillerResult(
                 BillerOutcome.FAILED,
                 error_code=code,
