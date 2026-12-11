@@ -27,6 +27,15 @@ def test_success():
     assert result.biller_reference == "EC-P1"
 
 
+def test_non_json_answer_is_unknown():
+    def handler(request):
+        return httpx.Response(200, text="<html>oops</html>")
+
+    result = make_adapter(handler).pay("P1", "123", AMOUNT)
+
+    assert result.outcome == BillerOutcome.UNKNOWN
+
+
 def test_refusal_is_failed_with_code():
     def handler(request):
         return httpx.Response(422, json={"status": "REFUSED", "code": "E102"})
@@ -71,15 +80,14 @@ def test_inquire_raises_when_biller_down():
 
 
 def test_query_status_maps_success_and_failed():
-    def success(request):
-        return httpx.Response(200, json={"status": "SUCCESS"})
+    def reply(status):
+        def handler(request):
+            return httpx.Response(200, json={"status": status})
+        return handler
 
-    def failed(request):
-        return httpx.Response(200, json={"status": "FAILED"})
+    def outcome(status):
+        return make_adapter(reply(status)).query_status("P1").outcome
 
-    def not_found(request):
-        return httpx.Response(200, json={"status": "NOT_FOUND"})
-
-    assert make_adapter(success).query_status("P1").outcome == BillerOutcome.SUCCESS
-    assert make_adapter(failed).query_status("P1").outcome == BillerOutcome.FAILED
-    assert make_adapter(not_found).query_status("P1").outcome == BillerOutcome.UNKNOWN
+    assert outcome("SUCCESS") == BillerOutcome.SUCCESS
+    assert outcome("FAILED") == BillerOutcome.FAILED
+    assert outcome("NOT_FOUND") == BillerOutcome.UNKNOWN

@@ -56,6 +56,13 @@ class ElectroCoAdapter(BillerAdapter):
         }
         return BillerResult(outcomes.get(status, BillerOutcome.UNKNOWN))
 
+    def _json_or_none(response: httpx.Response) -> dict | None:
+        try:
+            data = response.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
     @staticmethod
     def _payment_result(response: httpx.Response) -> BillerResult:
         if response.status_code == 200:
