@@ -1,9 +1,74 @@
+# name: CI
+
+# on:
+#   push:
+#     branches: [main]
+#   pull_request:
+# jobs:
+#   ci:
+#     runs-on: ubuntu-latest
+#     services:
+#       postgres:
+#         image: postgres:16
+#         env:
+#           POSTGRES_USER: paylink
+#           POSTGRES_PASSWORD: paylink
+#           POSTGRES_DB: paylink_test
+#         ports:
+#           - 5433:5432
+#         options: >-
+#           --health-cmd "pg_isready -U paylink -d paylink_test"
+#           --health-interval 5s
+#           --health-timeout 5s
+#           --health-retries 10
+#     steps:
+#       - uses: actions/checkout@v4
+
+#       - uses: actions/setup-python@v5
+#         with:
+#           python-version: "3.12"
+
+#       - name: Install dependencies
+#         run: pip install -r requirements-dev.txt
+        
+#       - name: Create main database
+#         run: |
+#           PGPASSWORD=paylink psql -h localhost -p 5433 -U paylink -d paylink_test -c "CREATE DATABASE paylink;"
+     
+#       - name: Lint
+#         run: flake8 app tests
+
+#       - name: Test
+#         run: pytest
+#         env:
+#           DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink
+#           TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test
+#           JWT_SECRET_KEY: ci-only-secret-key-0123456789abcdef
+
+#       - name: Build and start with Docker Compose
+#         run: docker compose up -d --build
+
+#       - name: Check the app responds
+#         run: |
+#           for i in $(seq 1 20); do
+#             curl -sf http://localhost:8000/health && exit 0
+#             sleep 2
+#           done
+#           docker compose logs
+#           exit 1
+
+#       - name: Stop services
+#         if: always()
+#         run: docker compose down
+
+#       - name: Test with coverage
+#         run: pytest --cov --cov-report=xml --cov-report=term --cov-fail-under=70
 name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
+
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -21,6 +86,10 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink
+      TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test
+      JWT_SECRET_KEY: ci-only-secret-key-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
 
@@ -30,36 +99,49 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-        
+
+      - name: Lint
+        run: flake8 app tests mock_billers
+
       - name: Create main database
         run: |
           PGPASSWORD=paylink psql -h localhost -p 5433 -U paylink -d paylink_test -c "CREATE DATABASE paylink;"
-     
-      - name: Lint
-        run: flake8 app tests
-
-      - name: Test
-        run: pytest
-        env:
-          DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink
-          TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test
-          JWT_SECRET_KEY: ci-only-secret-key-0123456789abcdef
-
-      - name: Build and start with Docker Compose
-        run: docker compose up -d --build
-
-      - name: Check the app responds
-        run: |
-          for i in $(seq 1 20); do
-            curl -sf http://localhost:8000/health && exit 0
-            sleep 2
-          done
-          docker compose logs
-          exit 1
-
-      - name: Stop services
-        if: always()
-        run: docker compose down
 
       - name: Test with coverage
         run: pytest --cov --cov-report=xml --cov-report=term --cov-fail-under=70
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+      - name: Build images
+        run: docker compose build
+
+  deploy:
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Deploy full stack
+        run: docker compose up -d --build
+
+      - name: Health check
+        id: health
+        run: bash scripts/healthcheck.sh
+
+      - name: Rollback to previous commit
+        if: failure() && steps.health.outcome == 'failure'
+        run: |
+          docker compose down
+          git checkout ${{ github.event.before }}
+          docker compose up -d --build
+          bash scripts/healthcheck.sh
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down
