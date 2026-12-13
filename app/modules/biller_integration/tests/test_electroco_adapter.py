@@ -91,9 +91,11 @@ def test_query_status_maps_success_and_failed():
     assert outcome("SUCCESS") == BillerOutcome.SUCCESS
     assert outcome("FAILED") == BillerOutcome.FAILED
     assert outcome("NOT_FOUND") == BillerOutcome.UNKNOWN
+
+
 @pytest.mark.parametrize("body", [
-    {"something_else": "1"},          # JSON بدون amount_due
-    {"amount_due": "not-a-number"},   # رقم غلط
+    {"something_else": "1"},
+    {"amount_due": "not-a-number"},
 ])
 def test_inquire_unreadable_answer_raises_unavailable(body):
     def handler(request):

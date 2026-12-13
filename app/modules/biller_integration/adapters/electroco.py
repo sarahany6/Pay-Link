@@ -1,6 +1,6 @@
 """Adapter for ElectroCo (REST + JSON)."""
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import httpx
 
@@ -32,7 +32,12 @@ class ElectroCoAdapter(BillerAdapter):
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise BillerUnavailableError(str(exc)) from exc
-        return Decimal(response.json()["amount_due"])
+        data = _json_or_none(response)
+        try:
+            return Decimal(data["amount_due"])
+        except (TypeError, KeyError, InvalidOperation) as exc:
+            # TypeError: data is None (the answer was not a JSON object)
+            raise BillerUnavailableError("Unreadable bill answer") from exc
 
     def pay(self, payment_reference: str, account_number: str,
             amount: Decimal) -> BillerResult:
