@@ -1,0 +1,4 @@
+ .../biller_integration/adapters/electroco.py       | 30 ++++++++++++++++-----
+ .../tests/test_electroco_adapter.py                | 24 +++++++++++++++++
+ mock_billers/electroco/main.py                     | 31 +++++++++++++++++++---
+ 3 files changed, 76 insertions(+), 9 deletions(-)
