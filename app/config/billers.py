@@ -14,7 +14,6 @@ class BillerConfig:
     secret: str = ""
 
 
-
 BILLERS = {
     "electroco": BillerConfig(
         os.getenv("ELECTROCO_URL", "http://localhost:9001"),
