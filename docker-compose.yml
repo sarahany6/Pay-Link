@@ -5,10 +5,21 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://paylink:paylink@db:5432/paylink
-      JWT_SECRET_KEY: ci-only-secret-key-0123456789abcdef
+      JWT_SECRET_KEY: dev-only-jwt-secret-change-me
+      ELECTROCO_URL: http://electroco:9001
+      ELECTROCO_SECRET: dev-only-electroco-secret
+      AQUACO_URL: http://aquaco:9002
+      TOPUPNET_URL: http://topupnet:9003
     depends_on:
       db:
         condition: service_healthy
+      electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
+        condition: service_healthy
+
   db:
     image: postgres:16
     environment:
@@ -19,6 +30,44 @@ services:
       - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U paylink -d paylink"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  electroco:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: uvicorn electroco.main:app --host 0.0.0.0 --port 9001
+    environment:
+      ELECTROCO_SECRET: dev-only-electroco-secret
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9001/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  aquaco:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: uvicorn aquaco.main:app --host 0.0.0.0 --port 9002
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9002/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  topupnet:
+    build:
+      context: .
+      dockerfile: mock_billers/Dockerfile
+    command: uvicorn topupnet.main:app --host 0.0.0.0 --port 9003
+    environment:
+      TOPUPNET_SECRET: dev-only-topupnet-secret
+      PAYLINK_CALLBACK_URL: http://app:8000/callbacks/topupnet
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9003/health')"]
       interval: 5s
       timeout: 5s
       retries: 10

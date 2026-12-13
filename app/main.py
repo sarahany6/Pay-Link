@@ -5,6 +5,9 @@ from app.modules.accounts_wallet.routes.account_routes import router as account_
 from app.modules.accounts_wallet.routes.refund_routes import router as refund_router
 from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
+from app.modules.biller_integration.callbacks import (
+    router as biller_callback_router)
+
 
 app = FastAPI(
     title="Pay-Link API",
@@ -24,3 +27,4 @@ app.include_router(account_router)
 app.include_router(wallet_router)
 app.include_router(topup_router)
 app.include_router(refund_router)
+app.include_router(biller_callback_router)
