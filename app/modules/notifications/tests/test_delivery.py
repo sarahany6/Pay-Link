@@ -5,7 +5,7 @@ from app.modules.notifications.providers import FakeProvider, ProviderError
 class FlakyProvider:
     """Fails the first failures calls, then works."""
 
-    def init(self, failures):
+    def __init__(self, failures):
         self.failures = failures
         self.calls = 0
 
@@ -34,4 +34,3 @@ def test_success_on_third_attempt_is_sent():
 
 def test_provider_failure_never_reaches_the_caller():
     deliver(FakeProvider(is_down=True), "01000000000", "hello")
-    
