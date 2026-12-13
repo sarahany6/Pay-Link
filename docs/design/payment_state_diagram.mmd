@@ -2,8 +2,8 @@ stateDiagram-v2
     [*] --> Initiated : payment request received (US-9, US-10)
 
     Initiated --> Rejected : insufficient funds, limit exceeded, outside 5-10000 EGP range, velocity block or blocked account (US-9, US-18, US-19, US-21, US-32)
-    Initiated --> SentToBiller : checks pass, funds held, biller called (US-9, US-12)
-
+    Initiated --> FundsHeld : checks pass and wallet has enough funds, amount held (US-9, US-12)
+    FundsHeld --> SentToBiller : request sent to biller (US-9)
     SentToBiller --> Completed : biller confirms or TopUpNet callback success (US-9, US-14)
     SentToBiller --> Failed : biller refuses or TopUpNet callback failed (US-14, US-31)
     SentToBiller --> Unknown : no answer within 10 seconds (US-30)
