@@ -1,22 +1,21 @@
 """Mock TopUpNet: answers ACCEPTED first, sends the real result by callback."""
 
 import asyncio
+import hashlib
+import hmac
+import json
 import os
 
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-import hashlib
-import hmac
-import json
-
-SECRET = os.getenv("TOPUPNET_SECRET", "")
 
 app = FastAPI(title="Mock TopUpNet")
 state = {"mode": "ok", "delay": 0.0, "callback_delay": 1.0}
 payments = {}
 CALLBACK_URL = os.getenv("PAYLINK_CALLBACK_URL",
                          "http://app:8000/callbacks/topupnet")
+SECRET = os.getenv("TOPUPNET_SECRET", "")
 
 
 async def send_callback(ref: str, times: int = 1):
@@ -32,7 +31,7 @@ async def send_callback(ref: str, times: int = 1):
     async with httpx.AsyncClient(timeout=5) as client:
         for _ in range(times):
             try:
-                await client.post(CALLBACK_URL, json=body)
+                await client.post(CALLBACK_URL, content=raw, headers=headers)
             except httpx.HTTPError:
                 pass
 
@@ -60,6 +59,11 @@ def health():
     return {"ok": True}
 
 
+@app.get("/bills/{account}")
+def inquiry(account: str):
+    return {"account": account, "amount_due": "150.00"}
+
+
 @app.post("/payments")
 async def pay(body: dict):
     if state["delay"]:
@@ -80,8 +84,3 @@ async def pay(body: dict):
 def status(ref: str):
     p = payments.get(ref)
     return {"status": p["status"] if p else "NOT_FOUND"}
-
-
-@app.get("/bills/{account}")
-def inquiry(account: str):
-    return {"account": account, "amount_due": "150.00"}
