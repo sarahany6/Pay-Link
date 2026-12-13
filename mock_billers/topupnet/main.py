@@ -71,3 +71,8 @@ async def pay(body: dict):
 def status(ref: str):
     p = payments.get(ref)
     return {"status": p["status"] if p else "NOT_FOUND"}
+
+
+@app.get("/bills/{account}")
+def inquiry(account: str):
+    return {"account": account, "amount_due": "150.00"}
