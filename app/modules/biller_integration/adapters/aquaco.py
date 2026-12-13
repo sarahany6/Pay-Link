@@ -8,7 +8,8 @@ import httpx
 from app.config.billers import BillerConfig
 from app.modules.biller_integration.adapters.base import (
     BillerAdapter, BillerOutcome, BillerResult, BillerUnavailableError)
-from app.modules.biller_integration.adapters.common import outcome_for_status
+from app.modules.biller_integration.adapters.common import (outcome_for_status, path_segment)
+
 
 # AquaCo's codes translated into text a customer can understand.
 ERROR_REASONS = {
@@ -36,7 +37,7 @@ class AquaCoAdapter(BillerAdapter):
 
     def inquire(self, account_number: str) -> Decimal:
         try:
-            response = self._client.get(f"/bills/{account_number}")
+            response = self._client.get(f"/bills/{path_segment(account_number)}")
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise BillerUnavailableError(str(exc)) from exc
@@ -66,7 +67,7 @@ class AquaCoAdapter(BillerAdapter):
 
     def query_status(self, payment_reference: str) -> BillerResult:
         try:
-            response = self._client.get(f"/payments/{payment_reference}")
+            response = self._client.get(f"/payments/{path_segment(payment_reference)}")
         except httpx.HTTPError:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="The biller is unreachable")
