@@ -91,3 +91,21 @@ def test_query_status_maps_success_and_failed():
     assert outcome("SUCCESS") == BillerOutcome.SUCCESS
     assert outcome("FAILED") == BillerOutcome.FAILED
     assert outcome("NOT_FOUND") == BillerOutcome.UNKNOWN
+@pytest.mark.parametrize("body", [
+    {"something_else": "1"},          # JSON بدون amount_due
+    {"amount_due": "not-a-number"},   # رقم غلط
+])
+def test_inquire_unreadable_answer_raises_unavailable(body):
+    def handler(request):
+        return httpx.Response(200, json=body)
+
+    with pytest.raises(BillerUnavailableError):
+        make_adapter(handler).inquire("123")
+
+
+def test_inquire_html_answer_raises_unavailable():
+    def handler(request):
+        return httpx.Response(200, text="<html>oops</html>")
+
+    with pytest.raises(BillerUnavailableError):
+        make_adapter(handler).inquire("123")
