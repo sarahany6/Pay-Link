@@ -7,15 +7,8 @@ import httpx
 from app.config.billers import BillerConfig
 from app.modules.biller_integration.adapters.base import (
     BillerAdapter, BillerOutcome, BillerResult, BillerUnavailableError)
-
-
-def _json_or_none(response: httpx.Response) -> dict | None:
-    """Return the JSON object in the answer, or None if it is not one."""
-    try:
-        data = response.json()
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+from app.modules.biller_integration.adapters.common import (
+    json_or_none, outcome_for_status)
 
 
 class ElectroCoAdapter(BillerAdapter):
@@ -32,11 +25,10 @@ class ElectroCoAdapter(BillerAdapter):
             response.raise_for_status()
         except httpx.HTTPError as exc:
             raise BillerUnavailableError(str(exc)) from exc
-        data = _json_or_none(response)
+        data = json_or_none(response)
         try:
             return Decimal(data["amount_due"])
         except (TypeError, KeyError, InvalidOperation) as exc:
-            # TypeError: data is None (the answer was not a JSON object)
             raise BillerUnavailableError("Unreadable bill answer") from exc
 
     def pay(self, payment_reference: str, account_number: str,
@@ -61,17 +53,13 @@ class ElectroCoAdapter(BillerAdapter):
         except httpx.HTTPError:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="The biller is unreachable")
-        data = _json_or_none(response) if response.status_code == 200 else None
+        data = json_or_none(response) if response.status_code == 200 else None
         status = data.get("status") if data else None
-        outcomes = {
-            "SUCCESS": BillerOutcome.SUCCESS,
-            "FAILED": BillerOutcome.FAILED,
-        }
-        return BillerResult(outcomes.get(status, BillerOutcome.UNKNOWN))
+        return BillerResult(outcome_for_status(status))
 
     @staticmethod
     def _payment_result(response: httpx.Response) -> BillerResult:
-        data = _json_or_none(response)
+        data = json_or_none(response)
         if data is None:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="Unreadable biller answer")
