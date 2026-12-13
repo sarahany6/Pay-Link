@@ -1,16 +1,22 @@
 """Receives TopUpNet's later answer and hands it to Payment Processing.
 
-Duplicate callbacks are NOT decided here. The handler registered by
-Payment Processing checks the payment state and ignores a second callback
-for a payment that is already final (hard case 6).
+Every callback must carry an HMAC-SHA256 signature of the raw body, made
+with the shared TopUpNet secret. Without a valid signature nothing happens.
+Duplicate callbacks are decided by Payment Processing, not here.
 """
 
-from fastapi import APIRouter, HTTPException
+import hashlib
+import hmac
+import json
 
+from fastapi import APIRouter, HTTPException, Request
+
+from app.config.billers import BILLERS
 from app.modules.biller_integration.adapters.base import (
     BillerOutcome, BillerResult)
 
 router = APIRouter()
+SIGNATURE_HEADER = "X-Callback-Signature"
 _handler = None
 
 _STATUS_OUTCOMES = {
@@ -29,26 +35,45 @@ def register_callback_handler(handler) -> None:
     _handler = handler
 
 
+def _signature_ok(secret: str, raw: bytes, provided: str | None) -> bool:
+    if not secret or not provided:   # fail closed when unconfigured
+        return False
+    expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, provided)
+
+
 def parse_topupnet_callback(payload: dict) -> tuple[str, BillerResult]:
     reference = payload["reference"]     # KeyError if missing
     status = payload["status"]           # KeyError if missing
+    biller_reference = payload.get("biller_reference")
+    if not isinstance(reference, str) or not isinstance(status, str):
+        raise ValueError("reference and status must be strings")
+    if biller_reference is not None and not isinstance(biller_reference, str):
+        raise ValueError("biller_reference must be a string")
     outcome = _STATUS_OUTCOMES.get(status, BillerOutcome.UNKNOWN)
-    reason = None if outcome == BillerOutcome.SUCCESS else (
-        f"TopUpNet reported {status}")[:255]
+    reason = None
+    if outcome != BillerOutcome.SUCCESS:
+        reason = f"TopUpNet reported {status}"[:255]
     return reference, BillerResult(
-        outcome,
-        biller_reference=payload.get("biller_reference"),
-        reason=reason,
-    )
+        outcome, biller_reference=biller_reference, reason=reason)
 
 
 @router.post("/callbacks/topupnet")
-def topupnet_callback(payload: dict):
+async def topupnet_callback(request: Request):
+    raw = await request.body()
+    secret = BILLERS["topupnet"].secret
+    if not _signature_ok(secret, raw, request.headers.get(SIGNATURE_HEADER)):
+        raise HTTPException(status_code=401, detail="Bad callback signature")
+    try:
+        payload = json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Body is not JSON") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Body must be an object")
     try:
         reference, result = parse_topupnet_callback(payload)
-    except KeyError as exc:
-        raise HTTPException(status_code=400,
-                            detail=f"Missing field {exc}") from exc
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Bad payload: {exc}") from exc
     if _handler is not None:
         _handler(reference, result)
     return {"received": True}

@@ -64,6 +64,7 @@ services:
       dockerfile: mock_billers/Dockerfile
     command: uvicorn topupnet.main:app --host 0.0.0.0 --port 9003
     environment:
+      TOPUPNET_SECRET: dev-only-topupnet-secret
       PAYLINK_CALLBACK_URL: http://app:8000/callbacks/topupnet
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:9003/health')"]

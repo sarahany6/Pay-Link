@@ -6,6 +6,11 @@ import os
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+import hashlib
+import hmac
+import json
+
+SECRET = os.getenv("TOPUPNET_SECRET", "")
 
 app = FastAPI(title="Mock TopUpNet")
 state = {"mode": "ok", "delay": 0.0, "callback_delay": 1.0}
@@ -20,6 +25,10 @@ async def send_callback(ref: str, times: int = 1):
         "status": payments[ref]["status"],
         "biller_reference": payments[ref]["biller_reference"],
     }
+    raw = json.dumps(body, separators=(",", ":")).encode()
+    sig = hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    headers = {"content-type": "application/json",
+               "X-Callback-Signature": sig}
     async with httpx.AsyncClient(timeout=5) as client:
         for _ in range(times):
             try:

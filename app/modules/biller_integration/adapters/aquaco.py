@@ -83,11 +83,17 @@ class AquaCoAdapter(BillerAdapter):
         except ET.ParseError:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="Unreadable biller answer")
-        if root.findtext("Status") == "OK":
+        status = root.findtext("Status")
+        if status == "OK":
             return BillerResult(
                 BillerOutcome.SUCCESS, biller_reference=root.findtext("Ref"))
         code = root.findtext("Code")
+        if status == "ERROR" and code:
+            return BillerResult(
+                BillerOutcome.FAILED,
+                error_code=code,
+                reason=ERROR_REASONS.get(code, f"The biller refused ({code})"))
+        # Anything else (PENDING, empty, unknown page) may still have been
+        # processed, so the money stays held.
         return BillerResult(
-            BillerOutcome.FAILED,
-            error_code=code,
-            reason=ERROR_REASONS.get(code, f"The biller refused ({code})"))
+            BillerOutcome.UNKNOWN, reason="Unclear biller answer")

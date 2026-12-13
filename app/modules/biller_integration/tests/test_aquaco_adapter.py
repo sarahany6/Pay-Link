@@ -106,6 +106,24 @@ def test_inquire_returns_decimal():
     "<BillResponse></BillResponse>",   # AmountDue missing
     "<BillResponse><AmountDue>abc</AmountDue></BillResponse>",  # not a number
     "not xml at all",
+    "<PaymentResponse/>",
+    "<PaymentResponse><Status>PENDING</Status></PaymentResponse>",
+    '<html xmlns="http://www.w3.org/1999/xhtml"><body>Error</body></html>',
+    "<PaymentResponse><Status>ERROR</Status></PaymentResponse>",
+])
+def test_unclear_answer_is_unknown_not_failed(text):
+    def handler(request):
+        return httpx.Response(200, text=text)
+
+    result = make_adapter(handler).pay("P1", "555", AMOUNT)
+
+    assert result.outcome == BillerOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize("text", [
+    "<BillResponse></BillResponse>",
+    "<BillResponse><AmountDue>abc</AmountDue></BillResponse>",
+    "not xml at all",
 ])
 def test_inquire_unreadable_answer_raises_unavailable(text):
     def handler(request):
@@ -138,3 +156,15 @@ def test_query_status_maps_values():
     assert outcome("SUCCESS") == BillerOutcome.SUCCESS
     assert outcome("FAILED") == BillerOutcome.FAILED
     assert outcome("NOT_FOUND") == BillerOutcome.UNKNOWN
+
+
+def test_account_number_cannot_change_the_path():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.raw_path
+        return httpx.Response(200, text="<BillResponse><AmountDue>1.00</AmountDue></BillResponse>")
+
+    make_adapter(handler).inquire("123/../../admin/mode?debug=1")
+
+    assert seen["path"] == b"/bills/123%2F..%2F..%2Fadmin%2Fmode%3Fdebug%3D1"

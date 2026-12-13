@@ -111,3 +111,15 @@ def test_inquire_html_answer_raises_unavailable():
 
     with pytest.raises(BillerUnavailableError):
         make_adapter(handler).inquire("123")
+
+
+def test_account_number_cannot_change_the_path():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.raw_path
+        return httpx.Response(200, json={"amount_due": "1.00"})
+
+    make_adapter(handler).inquire("123/../../admin/mode?debug=1")
+
+    assert seen["path"] == b"/bills/123%2F..%2F..%2Fadmin%2Fmode%3Fdebug%3D1"

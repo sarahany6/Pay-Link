@@ -21,5 +21,6 @@ BILLERS = {
     "aquaco": BillerConfig(
         os.getenv("AQUACO_URL", "http://localhost:9002")),
     "topupnet": BillerConfig(
-        os.getenv("TOPUPNET_URL", "http://localhost:9003")),
+        os.getenv("TOPUPNET_URL", "http://localhost:9003"),
+        secret=os.getenv("TOPUPNET_SECRET", "")),
 }
