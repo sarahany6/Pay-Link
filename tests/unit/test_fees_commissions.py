@@ -117,6 +117,21 @@ def test_no_promotion_dates_means_no_promotion():
     assert not is_promotion_active(fixed_rule(), TODAY)
 
 
+def test_fixed_fee_comes_from_the_rule_not_from_the_code():
+    rule = Rule("Fixed", fixed_amount=Decimal("3.00"))
+    assert calculate_fee(rule, Decimal("350.00"), TODAY) == Decimal("3.00")
+
+
+def test_tier_threshold_comes_from_the_rule_not_from_the_code():
+    rule = Rule(
+        "Tiered",
+        tier_threshold=Decimal("100.00"),
+        low_tier_fee=Decimal("2.00"),
+        high_tier_fee=Decimal("4.00"),
+    )
+    assert calculate_fee(rule, Decimal("150.00"), TODAY) == Decimal("4.00")
+
+
 def test_fee_is_exact_decimal_with_two_places():
     fee = calculate_fee(mobile_rule(), Decimal("200.00"), TODAY)
     assert isinstance(fee, Decimal)
