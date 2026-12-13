@@ -2,6 +2,8 @@ from decimal import Decimal
 
 import httpx
 import pytest
+import hashlib
+import hmac
 
 from app.config.billers import BillerConfig
 from app.modules.biller_integration.adapters.base import (
@@ -123,3 +125,25 @@ def test_account_number_cannot_change_the_path():
     make_adapter(handler).inquire("123/../../admin/mode?debug=1")
 
     assert seen["path"] == b"/bills/123%2F..%2F..%2Fadmin%2Fmode%3Fdebug%3D1"
+
+
+def test_v2_sends_piasters_and_valid_signature():
+    seen = {}
+
+    def handler(request):
+        seen["path"] = request.url.raw_path
+        seen["body"] = request.content
+        seen["sig"] = request.headers.get("X-Signature")
+        return httpx.Response(
+            200, json={"status": "SUCCESS", "biller_reference": "EC-P1"})
+
+    config = BillerConfig(base_url="http://electroco", timeout=1,
+                          secret="s3cret")
+    adapter = ElectroCoAdapter(config, transport=httpx.MockTransport(handler))
+    result = adapter.pay("P1", "123", Decimal("100.50"))
+
+    assert result.outcome == BillerOutcome.SUCCESS
+    assert seen["path"] == b"/v2/payments"
+    assert b'"amount_piasters":10050' in seen["body"]
+    expected = hmac.new(b"s3cret", seen["body"], hashlib.sha256).hexdigest()
+    assert seen["sig"] == expected
