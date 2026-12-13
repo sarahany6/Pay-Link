@@ -1,0 +1,143 @@
+"""Core payment operations: create a payment and move it between states.
+
+Transaction ownership (same rule as the wallet service): these functions only
+flush. The caller commits or rolls back, so a payment, its state change and
+anything else the caller did stay in one transaction.
+
+Every state change writes one payment_state_changes row. The row of a
+transition is written in the same transaction as the payments.state update,
+under the row lock taken by get_for_update, so two requests can never both
+make the same move.
+"""
+
+import secrets
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.modules.payment_processing.exceptions import (
+    InvalidPaymentAmount,
+    PaymentNotFound,
+)
+from app.modules.payment_processing.idempotency import find_or_create_payment
+from app.modules.payment_processing.models import Payment, PaymentStateChange
+from app.modules.payment_processing.repository import PaymentRepository
+from app.modules.payment_processing.state import state_for
+
+INITIAL_STATE = "Initiated"
+REFERENCE_PREFIX = "PL-"
+
+
+def _require_decimal(name: str, value: Any) -> None:
+    # bool is a subclass of int, but it is not a Decimal either way.
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise InvalidPaymentAmount(f"{name} must be a finite Decimal (never float)")
+
+
+def _new_reference() -> str:
+    """"PL-" plus 12 uppercase hex characters (6 random bytes)."""
+    return REFERENCE_PREFIX + secrets.token_hex(6).upper()
+
+
+def _creation_source(customer_id: int, agent_id: int | None) -> str:
+    """Who caused the creation: the agent at the terminal, else the customer."""
+    if agent_id is not None:
+        return f"agent:{agent_id}"
+    return f"customer:{customer_id}"
+
+
+def create_payment(
+    session: Session,
+    *,
+    customer_id: int,
+    idempotency_key: str,
+    biller_service_id: int,
+    bill_amount: Decimal,
+    fee: Decimal,
+    customer_inputs: dict[str, Any],
+    agent_id: int | None = None,
+) -> tuple[Payment, bool]:
+    """Create a payment in state Initiated, or return the existing one.
+
+    Returns (payment, created). The same (customer_id, idempotency_key) always
+    gives the first payment with created=False, even if two requests race and
+    even if the other fields differ; nothing new is written in that case.
+    A new payment also gets its first history row (from_state NULL, Initiated).
+
+    Raises InvalidPaymentAmount if bill_amount or fee is not a finite Decimal.
+    """
+    _require_decimal("bill_amount", bill_amount)
+    _require_decimal("fee", fee)
+    now = datetime.now(UTC)
+
+    def build_payment() -> Payment:
+        return Payment(
+            reference=_new_reference(),
+            idempotency_key=idempotency_key,
+            customer_id=customer_id,
+            agent_id=agent_id,
+            biller_service_id=biller_service_id,
+            customer_inputs=dict(customer_inputs),
+            bill_amount=bill_amount,
+            fee=fee,
+            state=INITIAL_STATE,
+            created_at=now,
+        )
+
+    payment, created = find_or_create_payment(
+        PaymentRepository(session), customer_id, idempotency_key, build_payment
+    )
+    if created:
+        session.add(
+            PaymentStateChange(
+                payment_id=payment.id,
+                from_state=None,
+                to_state=INITIAL_STATE,
+                changed_at=now,
+                trigger_source=_creation_source(customer_id, agent_id),
+                reason=None,
+            )
+        )
+        session.flush()
+    return payment, created
+
+
+def transition(
+    session: Session,
+    payment_id: int,
+    target_state: str,
+    *,
+    trigger_source: str,
+    reason: str | None = None,
+) -> Payment:
+    """Move a payment to target_state and record the move. Returns the payment.
+
+    The payment row is locked first (SELECT ... FOR UPDATE), so the state we
+    validate against is the state we then change. A second request for the
+    same payment waits for the lock and then sees the new state.
+
+    Raises PaymentNotFound, and InvalidTransition for any move the state
+    machine does not allow (nothing is written in that case).
+    """
+    payment = PaymentRepository(session).get_for_update(payment_id)
+    if payment is None:
+        raise PaymentNotFound(f"payment {payment_id} not found")
+
+    current = payment.state
+    next_state = state_for(current).transition_to(target_state)  # may raise
+
+    payment.state = next_state.name
+    session.add(
+        PaymentStateChange(
+            payment_id=payment.id,
+            from_state=current,
+            to_state=next_state.name,
+            changed_at=datetime.now(UTC),
+            trigger_source=trigger_source,
+            reason=reason,
+        )
+    )
+    session.flush()
+    return payment
