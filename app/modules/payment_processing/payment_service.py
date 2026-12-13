@@ -37,8 +37,8 @@ def _require_decimal(name: str, value: Any) -> None:
 
 
 def _new_reference() -> str:
-    """"PL-" plus 12 uppercase hex characters (6 random bytes)."""
-    return REFERENCE_PREFIX + secrets.token_hex(6).upper()
+    """Return a new reference: "PL-" plus 12 uppercase hex characters."""
+    return REFERENCE_PREFIX + secrets.token_hex(6).upper()  # 6 random bytes
 
 
 def _creation_source(customer_id: int, agent_id: int | None) -> str:
@@ -46,6 +46,34 @@ def _creation_source(customer_id: int, agent_id: int | None) -> str:
     if agent_id is not None:
         return f"agent:{agent_id}"
     return f"customer:{customer_id}"
+
+
+def _write_state_change(
+    session: Session,
+    *,
+    payment_id: int,
+    from_state: str | None,
+    to_state: str,
+    changed_at: datetime,
+    trigger_source: str,
+    reason: str | None = None,
+) -> None:
+    """Add one payment_state_changes row and flush it.
+
+    The only place a history row is built, so creation and transitions
+    always write it the same way.
+    """
+    session.add(
+        PaymentStateChange(
+            payment_id=payment_id,
+            from_state=from_state,
+            to_state=to_state,
+            changed_at=changed_at,
+            trigger_source=trigger_source,
+            reason=reason,
+        )
+    )
+    session.flush()
 
 
 def create_payment(
@@ -89,18 +117,15 @@ def create_payment(
     payment, created = find_or_create_payment(
         PaymentRepository(session), customer_id, idempotency_key, build_payment
     )
-    if created:
-        session.add(
-            PaymentStateChange(
-                payment_id=payment.id,
-                from_state=None,
-                to_state=INITIAL_STATE,
-                changed_at=now,
-                trigger_source=_creation_source(customer_id, agent_id),
-                reason=None,
-            )
+    if created:  # a duplicate request must not write a second "created" row
+        _write_state_change(
+            session,
+            payment_id=payment.id,
+            from_state=None,
+            to_state=INITIAL_STATE,
+            changed_at=now,
+            trigger_source=_creation_source(customer_id, agent_id),
         )
-        session.flush()
     return payment, created
 
 
@@ -129,15 +154,13 @@ def transition(
     next_state = state_for(current).transition_to(target_state)  # may raise
 
     payment.state = next_state.name
-    session.add(
-        PaymentStateChange(
-            payment_id=payment.id,
-            from_state=current,
-            to_state=next_state.name,
-            changed_at=datetime.now(UTC),
-            trigger_source=trigger_source,
-            reason=reason,
-        )
+    _write_state_change(
+        session,
+        payment_id=payment.id,
+        from_state=current,
+        to_state=next_state.name,
+        changed_at=datetime.now(UTC),
+        trigger_source=trigger_source,
+        reason=reason,
     )
-    session.flush()
     return payment
