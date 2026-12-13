@@ -1,8 +1,26 @@
+
 from fastapi import FastAPI
 
-app = FastAPI()
+from app.modules.accounts_wallet.routes.account_routes import router as account_router
+from app.modules.accounts_wallet.routes.refund_routes import router as refund_router
+from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
+from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
+
+app = FastAPI(
+    title="Pay-Link API",
+    description="Digital Wallet and Bill Payment Platform",
+    version="1.0.0",
+)
 
 
-@app.get("/health")
+# Health Check
+@app.get("/health", tags=["Health"])
 def health():
     return {"status": "ok"}
+
+
+# Accounts Wallet Routes
+app.include_router(account_router)
+app.include_router(wallet_router)
+app.include_router(topup_router)
+app.include_router(refund_router)

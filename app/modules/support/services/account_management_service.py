@@ -1,0 +1,183 @@
+"""Support account management: block and unblock Customer and Agent accounts.
+
+Only an active SupportEmployee may do this, and only for Customer and Agent
+accounts. Admin and SupportEmployee accounts are never blocked or unblocked
+through this service.
+
+The service only changes the existing users columns status, blocked_until and
+block_reason. The database check "block_fields_only_if_blocked" requires that
+an Active user has both block fields NULL, so unblocking clears all three.
+
+Checks run in this order, so the first problem found is the one reported:
+1. the actor (InvalidSupportEmployee);
+2. the block data, block_account only (InvalidBlockData);
+3. the target user (TargetUserNotFound, then InvalidTargetRole);
+4. the target's current status (AccountAlreadyBlocked / AccountNotBlocked).
+
+Transaction ownership: these functions only flush; the caller commits. The
+target row is locked (SELECT ... FOR UPDATE) so two support employees acting
+on the same account at the same time run one after the other.
+"""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.modules.accounts_wallet.models import User
+from app.modules.support.services.exceptions import (
+    AccountAlreadyBlocked,
+    AccountNotBlocked,
+    InvalidBlockData,
+    InvalidSupportEmployee,
+    InvalidTargetRole,
+    TargetUserNotFound,
+)
+
+SUPPORT_ROLE = "SupportEmployee"
+CUSTOMER_ROLE = "Customer"
+AGENT_ROLE = "Agent"
+ACTIVE_STATUS = "Active"
+BLOCKED_STATUS = "Blocked"
+
+# The only roles Support may block or unblock.
+MANAGEABLE_ROLES = frozenset({CUSTOMER_ROLE, AGENT_ROLE})
+
+MAX_REASON = 255  # users.block_reason VARCHAR(255)
+MAX_ID = 2**63 - 1  # users.id BIGINT
+
+
+def _require_support_employee(session: Session, actor: User | None) -> None:
+    """Check that the actor is an active SupportEmployee.
+
+    The actor is read again from the database so a stale object cannot be
+    used after the employee was blocked or changed.
+    """
+    if not isinstance(actor, User) or actor.id is None:
+        raise InvalidSupportEmployee("an authenticated support employee is required")
+
+    current = session.get(User, actor.id, populate_existing=True)
+    if (
+        current is None
+        or current.role != SUPPORT_ROLE
+        or current.status != ACTIVE_STATUS
+    ):
+        raise InvalidSupportEmployee(
+            "only an active SupportEmployee can block or unblock accounts"
+        )
+
+
+def _clean_reason(reason: str) -> str:
+    """Return the stripped reason, or raise InvalidBlockData."""
+    if not isinstance(reason, str):
+        raise InvalidBlockData("reason must be text")
+    reason = reason.strip()
+    if not reason:
+        raise InvalidBlockData("reason must not be blank")
+    if len(reason) > MAX_REASON:
+        raise InvalidBlockData(f"reason must be at most {MAX_REASON} characters")
+    return reason
+
+
+def _check_blocked_until(
+    blocked_until: datetime, now: datetime | None
+) -> datetime:
+    """Check that blocked_until is a timezone-aware datetime in the future."""
+    if not isinstance(blocked_until, datetime):
+        raise InvalidBlockData("blocked_until must be a datetime")
+    if blocked_until.utcoffset() is None:
+        raise InvalidBlockData("blocked_until must be timezone-aware")
+
+    if now is None:
+        now = datetime.now(UTC)
+    elif now.utcoffset() is None:
+        raise InvalidBlockData("now must be timezone-aware")
+
+    if blocked_until <= now:
+        raise InvalidBlockData("blocked_until must be in the future")
+    return blocked_until
+
+
+def _lock_target(session: Session, target_user_id: int) -> User:
+    """Load and lock the target user; it must be a Customer or an Agent."""
+    if (
+        not isinstance(target_user_id, int)
+        or isinstance(target_user_id, bool)
+        or not 0 < target_user_id <= MAX_ID
+    ):
+        raise TargetUserNotFound(f"user {target_user_id!r} not found")
+
+    target = session.scalars(
+        select(User)
+        .where(User.id == target_user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if target is None:
+        raise TargetUserNotFound(f"user {target_user_id} not found")
+
+    if target.role not in MANAGEABLE_ROLES:
+        raise InvalidTargetRole(
+            f"user {target_user_id} is a {target.role}; only Customer and "
+            "Agent accounts can be blocked or unblocked through the Support API"
+        )
+    return target
+
+
+def block_account(
+    session: Session,
+    *,
+    actor: User,
+    target_user_id: int,
+    reason: str,
+    blocked_until: datetime,
+    now: datetime | None = None,
+) -> User:
+    """Block a Customer or Agent account and return the updated user.
+
+    Sets status="Blocked", blocked_until and block_reason (the reason is
+    stored without leading or trailing spaces). `now` is only for callers
+    that need a fixed clock (tests); it defaults to the current UTC time.
+
+    Raises InvalidSupportEmployee, InvalidBlockData, TargetUserNotFound,
+    InvalidTargetRole and AccountAlreadyBlocked.
+    """
+    _require_support_employee(session, actor)
+    reason = _clean_reason(reason)
+    blocked_until = _check_blocked_until(blocked_until, now)
+
+    target = _lock_target(session, target_user_id)
+    if target.status == BLOCKED_STATUS:
+        raise AccountAlreadyBlocked(f"user {target_user_id} is already blocked")
+
+    target.status = BLOCKED_STATUS
+    target.blocked_until = blocked_until
+    target.block_reason = reason
+    session.flush()
+    return target
+
+
+def unblock_account(
+    session: Session,
+    *,
+    actor: User,
+    target_user_id: int,
+) -> User:
+    """Unblock a Customer or Agent account and return the updated user.
+
+    Sets status="Active" and clears blocked_until and block_reason.
+
+    Raises InvalidSupportEmployee, TargetUserNotFound, InvalidTargetRole and
+    AccountNotBlocked.
+    """
+    _require_support_employee(session, actor)
+
+    target = _lock_target(session, target_user_id)
+    if target.status != BLOCKED_STATUS:
+        raise AccountNotBlocked(f"user {target_user_id} is not blocked")
+
+    target.status = ACTIVE_STATUS
+    target.blocked_until = None
+    target.block_reason = None
+    session.flush()
+    return target
