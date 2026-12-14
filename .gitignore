@@ -22,3 +22,5 @@ htmlcov/
 
 # Logs
 *.log
+coverage.xml
+.coverage

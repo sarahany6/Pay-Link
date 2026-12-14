@@ -1,5 +1,13 @@
-"""Adapter for ElectroCo (REST + JSON)."""
+"""Adapter for ElectroCo (REST + JSON).
 
+v2 (current): payments use new field names, amounts in piasters, and every
+request is signed with HMAC-SHA256 using the ElectroCo secret.
+Inquiry and status still use the v1 endpoints.
+"""
+
+import hashlib
+import hmac
+import json
 from decimal import Decimal, InvalidOperation
 
 import httpx
@@ -13,6 +21,7 @@ from app.modules.biller_integration.adapters.common import (
 
 class ElectroCoAdapter(BillerAdapter):
     def __init__(self, config: BillerConfig, transport=None):
+        self._secret = config.secret
         self._client = httpx.Client(
             base_url=config.base_url,
             timeout=config.timeout,
@@ -35,13 +44,20 @@ class ElectroCoAdapter(BillerAdapter):
             amount: Decimal) -> BillerResult:
         body = {
             "reference": payment_reference,
-            "account": account_number,
-            "amount": str(amount),
+            "customer_account": account_number,
+            "amount_piasters": int((amount * 100).to_integral_exact()),
         }
+        raw = json.dumps(body, separators=(",", ":")).encode()
+        signature = hmac.new(self._secret.encode(), raw,
+                             hashlib.sha256).hexdigest()
         try:
-            response = self._client.post("/payments", json=body)
+            response = self._client.post(
+                "/v2/payments",
+                content=raw,
+                headers={"content-type": "application/json",
+                         "X-Signature": signature},
+            )
         except httpx.HTTPError:
-            # Timeout or connection problem: we do not know what happened.
             return BillerResult(
                 BillerOutcome.UNKNOWN,
                 reason="The biller did not respond in time")
@@ -49,7 +65,8 @@ class ElectroCoAdapter(BillerAdapter):
 
     def query_status(self, payment_reference: str) -> BillerResult:
         try:
-            response = self._client.get(f"/payments/{path_segment(payment_reference)}")
+            response = self._client.get(
+                f"/payments/{path_segment(payment_reference)}")
         except httpx.HTTPError:
             return BillerResult(
                 BillerOutcome.UNKNOWN, reason="The biller is unreachable")
@@ -73,6 +90,7 @@ class ElectroCoAdapter(BillerAdapter):
                 BillerOutcome.FAILED,
                 error_code=code,
                 reason=f"The biller refused the payment ({code})")
+        # 401 (bad signature) and anything else: unclear, money stays held.
         return BillerResult(
             BillerOutcome.UNKNOWN,
             reason=f"Unexpected biller answer ({response.status_code})")

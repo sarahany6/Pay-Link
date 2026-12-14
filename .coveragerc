@@ -1,0 +1,9 @@
+[run]
+source = app
+omit =
+    */tests/*
+    */migrations/*
+    */__pycache__/*
+
+[report]
+show_missing = True
