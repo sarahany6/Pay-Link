@@ -30,10 +30,23 @@ INITIAL_STATE = "Initiated"
 REFERENCE_PREFIX = "PL-"
 
 
-def _require_decimal(name: str, value: Any) -> None:
+def _require_money(name: str, value: Any, *, allow_zero: bool = False) -> None:
+    """Refuse a money value the database would change or reject.
+
+    Must be a finite Decimal (never float), have at most 2 decimal places
+    (NUMERIC(12,2) would silently round more) and be above zero, or zero or
+    more when allow_zero is set (the fee may be 0, the bill amount may not).
+    """
     # bool is a subclass of int, but it is not a Decimal either way.
     if not isinstance(value, Decimal) or not value.is_finite():
         raise InvalidPaymentAmount(f"{name} must be a finite Decimal (never float)")
+    # normalize() drops trailing zeros, so 100.500 is fine but 100.005 is not.
+    if value.normalize().as_tuple().exponent < -2:
+        raise InvalidPaymentAmount(f"{name} must have at most 2 decimal places")
+    if value < 0 or (value == 0 and not allow_zero):
+        raise InvalidPaymentAmount(
+            f"{name} must be {'zero or more' if allow_zero else 'greater than zero'}"
+        )
 
 
 def _new_reference() -> str:
@@ -94,10 +107,12 @@ def create_payment(
     even if the other fields differ; nothing new is written in that case.
     A new payment also gets its first history row (from_state NULL, Initiated).
 
-    Raises InvalidPaymentAmount if bill_amount or fee is not a finite Decimal.
+    Raises InvalidPaymentAmount if bill_amount or fee is not a finite Decimal
+    with at most 2 decimal places, or if bill_amount is not above zero or fee
+    is negative. Nothing is written in that case.
     """
-    _require_decimal("bill_amount", bill_amount)
-    _require_decimal("fee", fee)
+    _require_money("bill_amount", bill_amount)
+    _require_money("fee", fee, allow_zero=True)
     now = datetime.now(UTC)
 
     def build_payment() -> Payment:
