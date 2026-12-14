@@ -28,14 +28,19 @@ from app.modules.payment_processing.state import state_for
 
 INITIAL_STATE = "Initiated"
 REFERENCE_PREFIX = "PL-"
+# The largest value a NUMERIC(12,2) column can store (10 digits before the
+# point, 2 after). This is a storage limit, not a business rule: the biller's
+# min/max amounts and the fraud rules are checked in other modules.
+MAX_AMOUNT = Decimal("9999999999.99")
 
 
 def _require_money(name: str, value: Any, *, allow_zero: bool = False) -> None:
     """Refuse a money value the database would change or reject.
 
     Must be a finite Decimal (never float), have at most 2 decimal places
-    (NUMERIC(12,2) would silently round more) and be above zero, or zero or
-    more when allow_zero is set (the fee may be 0, the bill amount may not).
+    (NUMERIC(12,2) would silently round more), be above zero (or zero or more
+    when allow_zero is set: the fee may be 0, the bill amount may not) and not
+    be more than MAX_AMOUNT (the database would reject it with a raw error).
     """
     # bool is a subclass of int, but it is not a Decimal either way.
     if not isinstance(value, Decimal) or not value.is_finite():
@@ -47,6 +52,8 @@ def _require_money(name: str, value: Any, *, allow_zero: bool = False) -> None:
         raise InvalidPaymentAmount(
             f"{name} must be {'zero or more' if allow_zero else 'greater than zero'}"
         )
+    if value > MAX_AMOUNT:
+        raise InvalidPaymentAmount(f"{name} must not be more than {MAX_AMOUNT}")
 
 
 def _new_reference() -> str:
@@ -108,8 +115,8 @@ def create_payment(
     A new payment also gets its first history row (from_state NULL, Initiated).
 
     Raises InvalidPaymentAmount if bill_amount or fee is not a finite Decimal
-    with at most 2 decimal places, or if bill_amount is not above zero or fee
-    is negative. Nothing is written in that case.
+    with at most 2 decimal places, if bill_amount is not above zero, if fee is
+    negative, or if either is more than MAX_AMOUNT. Nothing is written then.
     """
     _require_money("bill_amount", bill_amount)
     _require_money("fee", fee, allow_zero=True)
