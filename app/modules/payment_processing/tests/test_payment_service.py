@@ -232,6 +232,70 @@ def test_a_fee_that_is_not_a_finite_decimal_is_refused(
     assert count(session, Payment) == 0
 
 
+# ---- amount rules: at most 2 decimals, bill above zero, fee not negative ----------
+# Without these checks NUMERIC(12,2) would silently round 100.005 to 100.01.
+@pytest.mark.parametrize(
+    "bad", [Decimal("100.005"), Decimal("0.001"), Decimal("1.2345")]
+)
+def test_a_bill_amount_with_more_than_two_decimal_places_is_refused(
+    session, customer, biller_service, bad
+):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, bill_amount=bad)
+
+    assert count(session, Payment) == 0
+    assert count(session, PaymentStateChange) == 0
+
+
+@pytest.mark.parametrize("bad", [Decimal("0"), Decimal("0.00"), Decimal("-1.00")])
+def test_a_bill_amount_of_zero_or_less_is_refused(
+    session, customer, biller_service, bad
+):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, bill_amount=bad)
+
+    assert count(session, Payment) == 0
+    assert count(session, PaymentStateChange) == 0
+
+
+@pytest.mark.parametrize("bad", [Decimal("2.505"), Decimal("0.001")])
+def test_a_fee_with_more_than_two_decimal_places_is_refused(
+    session, customer, biller_service, bad
+):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, fee=bad)
+
+    assert count(session, Payment) == 0
+
+
+@pytest.mark.parametrize("bad", [Decimal("-0.01"), Decimal("-5.00")])
+def test_a_negative_fee_is_refused(session, customer, biller_service, bad):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, fee=bad)
+
+    assert count(session, Payment) == 0
+
+
+@pytest.mark.parametrize("fee", [Decimal("0"), Decimal("0.00")])
+def test_a_zero_fee_is_allowed(session, customer, biller_service, fee):
+    payment, created = make(session, customer, biller_service, fee=fee)
+
+    assert created is True
+    assert payment.fee == Decimal("0.00")
+
+
+@pytest.mark.parametrize(
+    "amount", [Decimal("0.01"), Decimal("100"), Decimal("100.5"), Decimal("100.500")]
+)
+def test_amounts_with_at_most_two_decimal_places_are_stored_exactly(
+    session, customer, biller_service, amount
+):
+    payment, _ = make(session, customer, biller_service, bill_amount=amount)
+
+    session.expire_all()
+    assert session.get(Payment, payment.id).bill_amount == amount
+
+
 def test_the_same_key_for_another_customer_creates_another_payment(
     session, customer, other_customer, biller_service
 ):
