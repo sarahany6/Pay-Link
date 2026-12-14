@@ -45,6 +45,7 @@ FORBIDDEN_PAIRS = [
 ]
 
 REFERENCE_FORMAT = re.compile(r"^PL-[0-9A-F]{12}$")
+LIMIT = Decimal("9999999999.99")  # the largest value NUMERIC(12,2) can store
 
 
 def make(session, customer, biller_service, *, key="key-1", **overrides):
@@ -294,6 +295,45 @@ def test_amounts_with_at_most_two_decimal_places_are_stored_exactly(
 
     session.expire_all()
     assert session.get(Payment, payment.id).bill_amount == amount
+
+
+# ---- upper limit: what the NUMERIC(12,2) columns can hold -----------------------
+# Without it a huge amount reaches the database and fails with a raw DataError.
+@pytest.mark.parametrize(
+    "bad", [Decimal("10000000000.00"), Decimal("99999999999.99"), Decimal("1E+30")]
+)
+def test_a_bill_amount_above_the_limit_is_refused(
+    session, customer, biller_service, bad
+):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, bill_amount=bad)
+
+    assert count(session, Payment) == 0
+    assert count(session, PaymentStateChange) == 0
+
+
+@pytest.mark.parametrize(
+    "bad", [Decimal("10000000000.00"), Decimal("99999999999.99"), Decimal("1E+30")]
+)
+def test_a_fee_above_the_limit_is_refused(session, customer, biller_service, bad):
+    with pytest.raises(InvalidPaymentAmount):
+        make(session, customer, biller_service, fee=bad)
+
+    assert count(session, Payment) == 0
+
+
+def test_the_limit_itself_is_accepted_for_the_bill_amount_and_the_fee(
+    session, customer, biller_service
+):
+    payment, created = make(
+        session, customer, biller_service, bill_amount=LIMIT, fee=LIMIT
+    )
+
+    session.expire_all()
+    stored = session.get(Payment, payment.id)
+    assert created is True
+    assert stored.bill_amount == LIMIT
+    assert stored.fee == LIMIT
 
 
 def test_the_same_key_for_another_customer_creates_another_payment(
