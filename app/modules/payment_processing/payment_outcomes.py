@@ -16,7 +16,7 @@ first event wins. Each function:
   3. moves the money through the wallet's public functions only, and changes
      the state with transition() (one history row per state change).
 
-Steps 3 run inside one SAVEPOINT, so if anything fails half-way the money
+Step 3 runs inside one SAVEPOINT, so if anything fails half-way the money
 and the state changes are undone together. Like every service here, nothing
 is committed: the caller commits or rolls back.
 """
@@ -41,13 +41,14 @@ from app.modules.payment_processing.payment_service import (
 )
 from app.modules.payment_processing.repository import PaymentRepository
 from app.modules.payment_processing.state import state_for
+from app.modules.payment_processing.state.states import Completed, Failed, Refunded
 
 if TYPE_CHECKING:
     from app.modules.accounts_wallet.services.wallet_service import SettlementResult
 
-COMPLETED = "Completed"
-FAILED = "Failed"
-REFUNDED = "Refunded"
+COMPLETED = Completed.name
+FAILED = Failed.name
+REFUNDED = Refunded.name
 NO_COMMISSION = Decimal("0.00")
 SETTLED_WHY = "biller confirmed the payment"  # audit "why" when no reason is given
 RELEASED_WHY = "hold released to the wallet"  # history reason of Failed -> Refunded

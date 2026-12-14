@@ -160,6 +160,25 @@ def held_payment(
     return payment
 
 
+def initiated(session, customer, biller_service, key="key-1"):
+    payment, _ = create_payment(
+        session,
+        customer_id=customer.id,
+        idempotency_key=key,
+        biller_service_id=biller_service.id,
+        bill_amount=D("100.00"),
+        fee=D("2.50"),
+        customer_inputs={},
+    )
+    return payment
+
+
+def in_state(session, customer, biller_service, state):
+    payment = initiated(session, customer, biller_service)
+    session.execute(update(Payment).where(Payment.id == payment.id).values(state=state))
+    return payment
+
+
 def ledger_count(session, payment_id, entry_type):
     return session.scalar(
         select(func.count())
@@ -501,25 +520,6 @@ def test_fail_on_an_invalid_state_is_refused_and_writes_nothing(
 
 
 # ---- transition(): rejection fields ----------------------------------------------------
-def initiated(session, customer, biller_service, key="key-1"):
-    payment, _ = create_payment(
-        session,
-        customer_id=customer.id,
-        idempotency_key=key,
-        biller_service_id=biller_service.id,
-        bill_amount=D("100.00"),
-        fee=D("2.50"),
-        customer_inputs={},
-    )
-    return payment
-
-
-def in_state(session, customer, biller_service, state):
-    payment = initiated(session, customer, biller_service)
-    session.execute(update(Payment).where(Payment.id == payment.id).values(state=state))
-    return payment
-
-
 def test_rejected_stores_the_rule_id_and_the_status_reason_in_the_same_step(
     session, customer, biller_service, fraud_rule
 ):

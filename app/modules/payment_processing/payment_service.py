@@ -26,6 +26,7 @@ from app.modules.payment_processing.idempotency import find_or_create_payment
 from app.modules.payment_processing.models import Payment, PaymentStateChange
 from app.modules.payment_processing.repository import PaymentRepository
 from app.modules.payment_processing.state import state_for
+from app.modules.payment_processing.state.states import Failed, Rejected
 
 INITIAL_STATE = "Initiated"
 REFERENCE_PREFIX = "PL-"
@@ -33,9 +34,8 @@ REFERENCE_PREFIX = "PL-"
 # point, 2 after). This is a storage limit, not a business rule: the biller's
 # min/max amounts and the fraud rules are checked in other modules.
 MAX_AMOUNT = Decimal("9999999999.99")
-REJECTED = "Rejected"
 # The moves that explain themselves to the customer (shown in the SMS).
-STATES_WITH_STATUS_REASON = (REJECTED, "Failed")
+STATES_WITH_STATUS_REASON = (Rejected.name, Failed.name)
 MAX_STATUS_REASON = 255  # payments.status_reason is String(255)
 
 
@@ -61,7 +61,7 @@ def _require_money(name: str, value: Any, *, allow_zero: bool = False) -> None:
         raise InvalidPaymentAmount(f"{name} must not be more than {MAX_AMOUNT}")
 
 
-def require_status_reason(value: Any) -> str:
+def require_status_reason(value: Any) -> None:
     """Refuse a status reason that is not a non-blank string of max 255 chars.
 
     The reason is shown to the customer, so an empty one is useless, and the
@@ -73,7 +73,6 @@ def require_status_reason(value: Any) -> str:
         raise InvalidStatusFields(
             f"status_reason must be at most {MAX_STATUS_REASON} characters"
         )
-    return value
 
 
 def _check_status_fields(
@@ -82,7 +81,7 @@ def _check_status_fields(
     status_reason: str | None,
 ) -> None:
     """Refuse status fields that do not belong to the move to target_state."""
-    if rejected_by_fraud_rule_id is not None and target_state != REJECTED:
+    if rejected_by_fraud_rule_id is not None and target_state != Rejected.name:
         raise InvalidStatusFields(
             "rejected_by_fraud_rule_id is only allowed on a move to Rejected"
         )
