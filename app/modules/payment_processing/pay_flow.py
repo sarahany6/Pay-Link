@@ -17,7 +17,8 @@ during that network call. So it takes a session factory, not a session:
                  Initiated -> Rejected and commits.
   (no session)   call the biller.
   transaction 2  record the answer: Completed, Failed -> Refunded, Unknown
-                 (with next_requery_at), or nothing for PENDING. COMMIT.
+                 (with next_requery_at), or nothing for PENDING (TopUpNet's
+                 answer then comes by callback: payment_callbacks.py). COMMIT.
   (no session)   call on_outcome with a frozen copy of the payment.
 
 If the process dies between the two transactions, the payment stays in
@@ -27,6 +28,10 @@ such a payment yet: reconciliation only looks at Completed and Unknown
 payments. The re-query stage will move a SentToBiller payment that is older
 than the biller timeout plus a margin to Unknown; until then this is a known
 gap.
+
+outcome_of, notify_safely and apply_biller_answer are also used by
+payment_callbacks.py, so the pay call and a callback record an answer and
+notify in exactly the same way. They are not exported from the package.
 
 Other modules are used through their package interfaces only. The fraud check
 and the outcome notification are injected (Members 2 and 4 plug them in later);
@@ -182,6 +187,7 @@ def _actor(customer_id: int, agent_id: int | None) -> str:
 
 
 def outcome_of(payment: Payment) -> PaymentOutcome:
+    """The frozen copy of a payment that callers and on_outcome get."""
     return PaymentOutcome(
         payment_id=payment.id,
         reference=payment.reference,
