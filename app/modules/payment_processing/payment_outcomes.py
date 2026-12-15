@@ -1,7 +1,8 @@
 """Payment outcomes: what happens when the biller's final answer arrives.
 
-complete_payment: SentToBiller or Unknown -> Completed, and the hold is settled
-                  (Charge, FeeIncome, agent Commission) by the wallet.
+complete_payment: SentToBiller or Unknown -> Completed, the hold is settled
+                  (Charge, FeeIncome, agent Commission) by the wallet, and the
+                  commissions row is stored by the Fees and Commissions module.
 fail_payment:     SentToBiller or Unknown -> Failed, the hold is released by
                   the wallet, then Failed -> Refunded.
 
@@ -13,8 +14,9 @@ first event wins. Each function:
      second event for the same payment waits here until the first commits;
   2. checks that the move is allowed from the state it then sees; a late or
      duplicate event raises InvalidTransition before anything is written;
-  3. moves the money through the wallet's public functions only, and changes
-     the state with transition() (one history row per state change).
+  3. moves the money through the wallet's public functions only, stores the
+     commission through the Fees and Commissions package interface only, and
+     changes the state with transition() (one history row per state change).
 
 Step 3 runs inside one SAVEPOINT, so if anything fails half-way the money
 and the state changes are undone together. Like every service here, nothing
@@ -32,7 +34,11 @@ from app.modules.accounts_wallet.services import (
     release_funds,
     settle_funds,
 )
-from app.modules.fees_commissions.commission_calculator import calculate_commission
+from app.modules.fees_commissions import (
+    Commission,
+    calculate_commission,
+    record_commission,
+)
 from app.modules.payment_processing.exceptions import PaymentNotFound
 from app.modules.payment_processing.models import Payment
 from app.modules.payment_processing.payment_service import (
@@ -58,8 +64,10 @@ RELEASED_WHY = "hold released to the wallet"  # history reason of Failed -> Refu
 class CompletionResult:
     payment: Payment
     # the wallet's rows; settlement.commission_credit is the agent's credit row
-    # that the commissions table will point to (None without a commission)
+    # that the commissions row points to (None without a commission)
     settlement: "SettlementResult"
+    # the commissions row; None for a customer payment or a commission of 0.00
+    commission: Commission | None
 
 
 def _lock_for_outcome(session: Session, payment_id: int, target_state: str) -> Payment:
@@ -86,12 +94,14 @@ def complete_payment(
 
     The agent commission (40% of the fee, from the Fees and Commissions module)
     applies only to an agent payment whose fee is above 0; a commission that
-    rounds to 0.00 writes no Commission rows. reason goes to the history row
-    only; biller_reference is stored on the payment when given.
+    rounds to 0.00 writes no Commission ledger rows and no commissions row.
+    When a commission is paid, its commissions row points to the agent's
+    credit row and is credited at that row's time. reason goes to the history
+    row only; biller_reference is stored on the payment when given.
 
     Raises PaymentNotFound, InvalidTransition (not SentToBiller or Unknown,
-    e.g. a duplicate or late event) and the wallet's errors. Nothing is
-    written when it raises.
+    e.g. a duplicate or late event), the wallet's errors and the errors of
+    record_commission. Nothing is written when it raises.
     """
     payment = _lock_for_outcome(session, payment_id, COMPLETED)
     wallet = get_wallet_for_user(session, payment.customer_id)
@@ -111,6 +121,17 @@ def complete_payment(
             agent_id=payment.agent_id if commission > 0 else None,
             commission=commission,
         )
+        recorded = None
+        credit = settlement.commission_credit
+        if credit is not None:  # the wallet paid a commission
+            recorded = record_commission(
+                session,
+                payment_id=payment.id,
+                agent_id=payment.agent_id,
+                ledger_entry_id=credit.id,
+                amount=commission,
+                credited_at=credit.created_at,
+            )
         payment = transition(
             session, payment.id, COMPLETED, trigger_source=trigger_source, reason=reason
         )
@@ -118,7 +139,9 @@ def complete_payment(
         if biller_reference is not None:
             payment.biller_reference = biller_reference
             session.flush()
-    return CompletionResult(payment=payment, settlement=settlement)
+    return CompletionResult(
+        payment=payment, settlement=settlement, commission=recorded
+    )
 
 
 def fail_payment(
