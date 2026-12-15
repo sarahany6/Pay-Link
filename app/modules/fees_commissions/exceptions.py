@@ -10,3 +10,11 @@ class FeesCommissionsError(Exception):
 
 class FeeRuleNotFound(FeesCommissionsError):
     """No fee rule exists with the given id."""
+
+
+class InvalidCommission(FeesCommissionsError):
+    """An amount, rate or credited_at that the commissions table must not store."""
+
+
+class CommissionAlreadyRecorded(FeesCommissionsError):
+    """The payment already has a commission, or the ledger row is already used by one."""
