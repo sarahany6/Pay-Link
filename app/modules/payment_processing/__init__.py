@@ -5,7 +5,8 @@ transition), the two outcomes (complete_payment, fail_payment), the error a
 late or duplicate outcome raises (InvalidTransition), and the read functions
 for other modules (get_payments_by_references, list_payments_for_services,
 which return frozen PaymentSummary copies), and the pay-a-bill flow
-(inquire_bill, pay_bill, their frozen data classes and their two errors). The
+(inquire_bill, pay_bill, their frozen data classes and their two errors) with
+its callback handler (handle_biller_callback, register_payment_callbacks). The
 repository, the state machine and the idempotency helper are internal building
 blocks.
 """
@@ -21,6 +22,10 @@ from app.modules.payment_processing.pay_flow import (
     PaymentOutcome,
     inquire_bill,
     pay_bill,
+)
+from app.modules.payment_processing.payment_callbacks import (
+    handle_biller_callback,
+    register_payment_callbacks,
 )
 from app.modules.payment_processing.payment_outcomes import (
     CompletionResult,
@@ -53,8 +58,10 @@ __all__ = [
     "create_payment",
     "fail_payment",
     "get_payments_by_references",
+    "handle_biller_callback",
     "inquire_bill",
     "list_payments_for_services",
     "pay_bill",
+    "register_payment_callbacks",
     "transition",
 ]

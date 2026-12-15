@@ -181,7 +181,7 @@ def _actor(customer_id: int, agent_id: int | None) -> str:
     return f"agent:{agent_id}" if agent_id is not None else f"customer:{customer_id}"
 
 
-def _outcome(payment: Payment) -> PaymentOutcome:
+def outcome_of(payment: Payment) -> PaymentOutcome:
     return PaymentOutcome(
         payment_id=payment.id,
         reference=payment.reference,
@@ -225,7 +225,7 @@ def _limit_reason(service: ServiceForPayment, bill_amount: Decimal) -> str | Non
     return None
 
 
-def _notify(on_outcome: OnOutcome, outcome: PaymentOutcome) -> None:
+def notify_safely(on_outcome: OnOutcome, outcome: PaymentOutcome) -> None:
     """Call on_outcome; its failure is logged and never reaches the payment."""
     try:
         on_outcome(outcome)
@@ -320,12 +320,12 @@ def pay_bill(
         with session_factory() as session:  # transaction 2
             payment = _record(session, started.payment_id, result, started.trigger_source)
             session.commit()
-            outcome = _outcome(payment)
+            outcome = outcome_of(payment)
     else:  # the first payment of this key, or a rejection
         outcome = started
 
     if created:  # only the request that created the payment notifies
-        _notify(on_outcome, outcome)
+        notify_safely(on_outcome, outcome)
     return outcome, created
 
 
@@ -346,7 +346,7 @@ def _create_and_hold(
     """
     existing = PaymentRepository(session).get_by_key(customer_id, idempotency_key)
     if existing is not None:
-        return _outcome(existing), False
+        return outcome_of(existing), False
 
     service = _active_service(session, inquiry.biller_service_id)
     adapter = get_adapter(service.integration_key)  # an unknown biller fails here
@@ -361,7 +361,7 @@ def _create_and_hold(
         agent_id=agent_id,
     )
     if not created:  # another request with this key won the race just now
-        return _outcome(payment), False
+        return outcome_of(payment), False
 
     actor = _actor(customer_id, agent_id)
     reason, rule_id = _rejection(session, service, payment, fraud_check)
@@ -378,7 +378,7 @@ def _create_and_hold(
             rejected_by_fraud_rule_id=rule_id,
         )
         session.commit()
-        return _outcome(payment), True
+        return outcome_of(payment), True
 
     transition(session, payment.id, "FundsHeld", trigger_source=actor)
     payment = transition(session, payment.id, "SentToBiller", trigger_source=actor)
@@ -452,39 +452,54 @@ def _send(adapter: BillerAdapter, reference: str, account: str, amount: Decimal)
         return BillerResult(BillerOutcome.UNKNOWN, reason=ADAPTER_ERROR)
 
 
+def apply_biller_answer(
+    session: Session, payment_id: int, result: BillerResult, trigger_source: str
+) -> Payment:
+    """Store the biller's answer (from the pay call or a callback); return the payment.
+
+    SUCCESS -> Completed, FAILED -> Failed -> Refunded (reason kept), UNKNOWN ->
+    Unknown with next_requery_at. PENDING changes nothing (the answer comes by
+    callback). Nothing is committed here.
+
+    Raises InvalidTransition when another event already moved the payment;
+    nothing is written then. The caller decides what that means.
+    """
+    if result.outcome == BillerOutcome.SUCCESS:
+        return complete_payment(
+            session,
+            payment_id,
+            trigger_source=trigger_source,
+            biller_reference=result.biller_reference,
+        ).payment
+    if result.outcome == BillerOutcome.FAILED:
+        return fail_payment(
+            session,
+            payment_id,
+            trigger_source=trigger_source,
+            reason=_reason(result.reason, REFUSED_FALLBACK),
+        )
+    if result.outcome == BillerOutcome.UNKNOWN:
+        payment = transition(
+            session, payment_id, "Unknown", trigger_source=trigger_source, reason=result.reason
+        )
+        # set after transition(): its locked re-read would overwrite this change
+        payment.next_requery_at = next_requery_at(datetime.now(UTC), payment.requery_count)
+        session.flush()
+        return payment
+    # PENDING (TopUpNet): accepted, the final result comes by callback
+    return PaymentRepository(session).get_for_update(payment_id)
+
+
 def _record(
     session: Session, payment_id: int, result: BillerResult, trigger_source: str
 ) -> Payment:
-    """Store the biller's answer and return the payment as it now is.
+    """Transaction 2 of pay_bill: apply the answer; the first event wins.
 
-    If another event already moved the payment (InvalidTransition), the
-    first event wins: nothing is written and the current payment is returned.
+    If another event already moved the payment (InvalidTransition), nothing is
+    written, a warning is logged and the payment is returned as it now is.
     """
     try:
-        if result.outcome == BillerOutcome.SUCCESS:
-            return complete_payment(
-                session,
-                payment_id,
-                trigger_source=trigger_source,
-                biller_reference=result.biller_reference,
-            ).payment
-        if result.outcome == BillerOutcome.FAILED:
-            return fail_payment(
-                session,
-                payment_id,
-                trigger_source=trigger_source,
-                reason=_reason(result.reason, REFUSED_FALLBACK),
-            )
-        if result.outcome == BillerOutcome.UNKNOWN:
-            payment = transition(
-                session, payment_id, "Unknown", trigger_source=trigger_source, reason=result.reason
-            )
-            # set after transition(): its locked re-read would overwrite this change
-            payment.next_requery_at = next_requery_at(
-                datetime.now(UTC), payment.requery_count
-            )
-            session.flush()
-            return payment
+        return apply_biller_answer(session, payment_id, result, trigger_source)
     except InvalidTransition:
         session.rollback()
         logger.warning(
@@ -492,5 +507,4 @@ def _record(
             payment_id,
             result.outcome.value,
         )
-    # PENDING (TopUpNet: the result comes by callback, stage 3) or a lost race
-    return PaymentRepository(session).get_for_update(payment_id)
+        return PaymentRepository(session).get_for_update(payment_id)
