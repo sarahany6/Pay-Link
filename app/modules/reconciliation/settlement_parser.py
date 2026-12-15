@@ -31,7 +31,7 @@ STATUSES = (SUCCESS, FAILED)
 MAX_REFERENCE_LENGTH = 40  # settlement_lines.payment_reference VARCHAR(40)
 # [0-9], not \d: \d also matches non-ASCII digits, which Decimal would accept.
 AMOUNT_PATTERN = re.compile(r"[0-9]{1,10}\.[0-9]{2}")
-BYTE_ORDER_MARK = "﻿"
+BYTE_ORDER_MARK = "\ufeff"
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,21 @@ def _amount_problem(text: str) -> str | None:
     return None
 
 
+def _status_problem(status: str) -> str | None:
+    if status not in STATUSES:
+        return f"status {status!r} must be SUCCESS or FAILED"
+    return None
+
+
+def _duplicate_problem(reference: str, first_line_of: dict[str, int]) -> str | None:
+    if reference in first_line_of:
+        return (
+            f"payment_reference {reference} is already listed on line "
+            f"{first_line_of[reference]}"
+        )
+    return None
+
+
 def parse_settlement_csv(content: str) -> list[SettlementRow]:
     """Check every line of the file and return one SettlementRow per payment.
 
@@ -78,23 +93,23 @@ def parse_settlement_csv(content: str) -> list[SettlementRow]:
     for fields in reader:
         number = reader.line_num
         if len(fields) != len(HEADER):
-            errors.append(f"line {number}: expected 3 columns, found {len(fields)}")
+            errors.append(
+                f"line {number}: expected {len(HEADER)} columns, found {len(fields)}"
+            )
             continue
         reference, amount_text, status = fields
         problems = [
             problem
-            for problem in (_reference_problem(reference), _amount_problem(amount_text))
+            for problem in (
+                _reference_problem(reference),
+                _amount_problem(amount_text),
+                _status_problem(status),
+                _duplicate_problem(reference, first_line_of),
+            )
             if problem is not None
         ]
-        if status not in STATUSES:
-            problems.append(f"status {status!r} must be SUCCESS or FAILED")
-        if reference in first_line_of:
-            problems.append(
-                f"payment_reference {reference} is already listed on line "
-                f"{first_line_of[reference]}"
-            )
-        elif reference.strip():
-            first_line_of[reference] = number
+        if reference.strip():  # a blank reference is never "already listed"
+            first_line_of.setdefault(reference, number)
         if problems:
             errors.append(f"line {number}: " + "; ".join(problems))
         else:

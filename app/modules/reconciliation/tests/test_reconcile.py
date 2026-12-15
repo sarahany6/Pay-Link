@@ -123,7 +123,7 @@ def test_matching_lines_write_no_difference(session, world, make_payment):
     assert differences(session, report) == []
 
 
-def test_an_unknown_file_id_raises_settlement_file_not_found(session, world):
+def test_an_unknown_file_id_raises_settlement_file_not_found(session):
     with pytest.raises(SettlementFileNotFound):
         reconcile(session, 999_999, run_date=RUN_DATE)
 

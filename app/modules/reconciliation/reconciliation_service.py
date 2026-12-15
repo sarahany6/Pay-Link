@@ -81,15 +81,25 @@ def _cairo_day(business_date: date) -> tuple[datetime, datetime]:
 class _Run:
     """One reconciliation of one file: the report and the difference rows."""
 
-    def __init__(self, session: Session, settlement_file: SettlementFile,
-                 report: ReconciliationReport) -> None:
+    def __init__(
+        self,
+        session: Session,
+        settlement_file: SettlementFile,
+        report: ReconciliationReport,
+    ) -> None:
         self.session = session
         self.file = settlement_file
         self.report = report
 
-    def flag(self, difference_type: str, reference: str, *,
-             payment: PaymentSummary | None = None,
-             settlement_status: str | None = None) -> None:
+    def flag(
+        self,
+        difference_type: str,
+        reference: str,
+        *,
+        payment: PaymentSummary | None = None,
+        settlement_status: str | None = None,
+    ) -> None:
+        """Add one difference row (written by the next flush)."""
         self.session.add(
             ReconciliationDifference(
                 reconciliation_report_id=self.report.id,
@@ -104,13 +114,18 @@ class _Run:
     def check_line(self, line: SettlementLine, payment: PaymentSummary) -> None:
         """Compare one listed payment; resolve it if it is Unknown."""
         if line.amount != payment.bill_amount:
-            self.flag(STATUS_MISMATCH, line.payment_reference, payment=payment,
-                      settlement_status=f"{line.status} amount={line.amount}")
+            status = f"{line.status} amount={line.amount}"
+            self.flag(
+                STATUS_MISMATCH, line.payment_reference, payment=payment,
+                settlement_status=status,
+            )
         elif payment.state == UNKNOWN:
             self.resolve_unknown(line, payment)
         elif payment.state not in MATCHING_STATES[line.status]:
-            self.flag(STATUS_MISMATCH, line.payment_reference, payment=payment,
-                      settlement_status=line.status)
+            self.flag(
+                STATUS_MISMATCH, line.payment_reference, payment=payment,
+                settlement_status=line.status,
+            )
 
     def resolve_unknown(self, line: SettlementLine, payment: PaymentSummary) -> None:
         """Apply the file's answer. If another event won the race, compare again."""
@@ -118,18 +133,20 @@ class _Run:
             if line.status == SUCCESS:
                 complete_payment(self.session, payment.id, trigger_source=TRIGGER)
             else:
-                fail_payment(self.session, payment.id, trigger_source=TRIGGER,
-                             reason=f"listed as FAILED in settlement file {self.file.file_name}")
+                self.fail(payment, f"listed as FAILED in settlement file {self.file.file_name}")
         except InvalidTransition:  # it left Unknown after we read it
             current = get_payments_by_references(self.session, [payment.reference])
             self.check_line(line, current[payment.reference])
 
     def fail_unlisted_unknown(self, payment: PaymentSummary) -> None:
         try:
-            fail_payment(self.session, payment.id, trigger_source=TRIGGER,
-                         reason=f"not listed in settlement file {self.file.file_name}")
+            self.fail(payment, f"not listed in settlement file {self.file.file_name}")
         except InvalidTransition:  # another event resolved it first: it wins
             pass
+
+    def fail(self, payment: PaymentSummary, reason: str) -> None:
+        """Fail the payment (hold released once, then Refunded); reason goes to the SMS."""
+        fail_payment(self.session, payment.id, trigger_source=TRIGGER, reason=reason)
 
 
 def _lock_file(session: Session, settlement_file_id: int) -> SettlementFile:
@@ -182,8 +199,9 @@ def reconcile(
     for line in lines:
         payment = known.get(line.payment_reference)
         if payment is None or payment.biller_service_id not in service_ids:
-            run.flag(MISSING_IN_PAYLINK, line.payment_reference,
-                     settlement_status=line.status)
+            run.flag(
+                MISSING_IN_PAYLINK, line.payment_reference, settlement_status=line.status
+            )
         else:
             run.check_line(line, payment)
 

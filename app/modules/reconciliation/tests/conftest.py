@@ -75,7 +75,8 @@ FEE = D("2.50")
 SETUP = "system:test"
 HEADER = "payment_reference,amount,status"
 
-# States reached with real transitions after SentToBiller.
+# States whose payment first goes to SentToBiller with a real transition
+# (Failed is then forced, the others are reached for real).
 AFTER_SEND = {"SentToBiller", "Unknown", "Completed", "Refunded", "Failed"}
 
 

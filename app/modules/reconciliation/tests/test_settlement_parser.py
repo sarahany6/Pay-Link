@@ -73,7 +73,7 @@ def test_windows_line_endings_and_no_final_newline_are_accepted():
 
 
 def test_a_utf8_byte_order_mark_before_the_header_is_accepted():
-    content = "﻿" + csv_text(("PL-0001", "350.00", "SUCCESS"))
+    content = "\ufeff" + csv_text(("PL-0001", "350.00", "SUCCESS"))
 
     assert len(parse_settlement_csv(content)) == 1
 

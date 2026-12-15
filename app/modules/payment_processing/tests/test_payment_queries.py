@@ -12,6 +12,7 @@ list_payments_for_services(session, biller_service_ids, *, created_from,
 """
 
 import dataclasses
+import itertools
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -55,14 +56,14 @@ def second_service(session, biller_service):
 @pytest.fixture
 def make(session, customer):
     """Return a function storing a payment with the given state, time and service."""
-    counter = iter(range(1, 1000))
+    numbers = itertools.count(1)
 
     def make_one(service, *, state="Initiated", created_at=NOON, requery_count=0,
                  bill_amount="100.00"):
         payment, _ = create_payment(
             session,
             customer_id=customer.id,
-            idempotency_key=f"query-key-{next(counter)}",
+            idempotency_key=f"query-key-{next(numbers)}",
             biller_service_id=service.id,
             bill_amount=D(bill_amount),
             fee=D("2.50"),
