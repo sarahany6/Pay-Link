@@ -20,14 +20,14 @@ TODAY = date(2026, 12, 15)
 UNKNOWN_RULE_ID = 987654321
 
 
-def quote(session, rule, amount="350.00", *, today=TODAY, **kwargs):
-    """Call quote_fee for a stored rule; kwargs go to quote_fee (has_agent)."""
+def quote(session, rule, amount="350.00", *, today=TODAY, has_agent=False):
+    """Call quote_fee for a stored rule, with defaults for the other arguments."""
     return quote_fee(
         session,
         fee_rule_id=rule.id,
         bill_amount=Decimal(amount),
         today=today,
-        **kwargs,
+        has_agent=has_agent,
     )
 
 
@@ -40,7 +40,13 @@ def test_fixed_rule_with_agent_gives_fee_2_50_and_commission_1_00(session, fixed
 
 
 def test_without_agent_commission_is_0_00(session, fixed_rule):
-    result = quote(session, fixed_rule)  # has_agent defaults to False
+    # Called directly, without has_agent, so quote_fee's own default is tested.
+    result = quote_fee(
+        session,
+        fee_rule_id=fixed_rule.id,
+        bill_amount=Decimal("350.00"),
+        today=TODAY,
+    )
 
     assert result.fee == Decimal("2.50")
     assert str(result.commission) == "0.00"

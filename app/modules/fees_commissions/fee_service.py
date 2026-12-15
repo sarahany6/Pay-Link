@@ -44,7 +44,7 @@ def quote_fee(
     The rule is read from the database on every call (populate_existing), so a
     rule changed since an earlier call is used as it is now, not as it was.
     The commission is only calculated for an agent payment; it is 0.00 without
-    an agent, and also 0.00 when the fee is 0.00 (40% of 0.00 is 0.00).
+    an agent, and also 0.00 when the fee is 0.00 (any rate of 0.00 is 0.00).
 
     Raises FeeRuleNotFound if no rule has this id, and the errors of
     calculate_fee for a bad bill_amount (TypeError for a float, ValueError for
