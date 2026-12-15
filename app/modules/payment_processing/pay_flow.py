@@ -169,9 +169,11 @@ def _egp(value: Decimal) -> str:
     return text[:-3] if text.endswith(".00") else text
 
 
-def _short(text: str) -> str:
-    """Cut a reason to the payments.status_reason column size."""
-    return text[:MAX_STATUS_REASON]
+def _reason(text: str | None, fallback: str) -> str:
+    """A reason fit for payments.status_reason: the given text, or the fallback
+    when it is missing or blank, cut to the column size."""
+    chosen = text if text and text.strip() else fallback
+    return chosen[:MAX_STATUS_REASON]
 
 
 def _actor(customer_id: int, agent_id: int | None) -> str:
@@ -270,6 +272,18 @@ def inquire_bill(
 
 
 # ---- steps 2 to 7: the payment -----------------------------------------------------------
+@dataclass(frozen=True)
+class _SentToBiller:
+    """What transaction 1 hands to the biller call: the payment is committed
+    in SentToBiller with its money held."""
+
+    payment_id: int
+    reference: str
+    bill_amount: Decimal
+    adapter: BillerAdapter
+    trigger_source: str  # "biller:<integration_key>", for the outcome's history row
+
+
 def pay_bill(
     session_factory: Callable[[], Session],
     *,
@@ -293,75 +307,93 @@ def pay_bill(
     Payment is created). A rejection is not an error: it returns a Rejected
     payment with its reason.
     """
-    actor = _actor(customer_id, agent_id)
-
-    # ---- transaction 1: create, check, hold, SentToBiller ------------------------------
-    with session_factory() as session:
-        existing = PaymentRepository(session).get_by_key(customer_id, idempotency_key)
-        if existing is not None:
-            return _outcome(existing), False
-
-        service = _active_service(session, inquiry.biller_service_id)
-        adapter = get_adapter(service.integration_key)  # an unknown biller fails here
-        payment, created = create_payment(
-            session,
-            customer_id=customer_id,
-            idempotency_key=idempotency_key,
-            biller_service_id=inquiry.biller_service_id,
-            bill_amount=inquiry.bill_amount,
-            fee=inquiry.fee,
-            customer_inputs=inquiry.customer_inputs,
-            agent_id=agent_id,
+    with session_factory() as session:  # transaction 1
+        started, created = _create_and_hold(
+            session, inquiry, customer_id, idempotency_key, agent_id, get_adapter, fraud_check
         )
-        if not created:  # another request with this key won the race just now
-            return _outcome(payment), False
 
-        reason, rule_id = _rejection(
-            session, service, payment, fraud_check, customer_id, agent_id
+    if isinstance(started, _SentToBiller):
+        # the biller call: no session, no transaction, no lock
+        result = _send(
+            started.adapter, started.reference, inquiry.account_number, started.bill_amount
         )
-        if reason is None:
-            reason = _hold(session, payment, customer_id, actor)
-        if reason is not None:
-            payment = transition(
-                session,
-                payment.id,
-                "Rejected",
-                trigger_source=actor,
-                reason=reason,
-                status_reason=reason,
-                rejected_by_fraud_rule_id=rule_id,
-            )
+        with session_factory() as session:  # transaction 2
+            payment = _record(session, started.payment_id, result, started.trigger_source)
             session.commit()
             outcome = _outcome(payment)
-            _notify(on_outcome, outcome)
-            return outcome, True
+    else:  # the first payment of this key, or a rejection
+        outcome = started
 
-        transition(session, payment.id, "FundsHeld", trigger_source=actor)
-        payment = transition(session, payment.id, "SentToBiller", trigger_source=actor)
+    if created:  # only the request that created the payment notifies
+        _notify(on_outcome, outcome)
+    return outcome, created
+
+
+def _create_and_hold(
+    session: Session,
+    inquiry: BillInquiry,
+    customer_id: int,
+    idempotency_key: str,
+    agent_id: int | None,
+    get_adapter: AdapterFactory,
+    fraud_check: FraudCheck,
+) -> tuple[PaymentOutcome | _SentToBiller, bool]:
+    """Transaction 1. Returns (what happened, created) and commits any change.
+
+    The first payment of this key comes back as it is (created False). A new
+    payment is either Rejected (an outcome) or held and moved Initiated ->
+    FundsHeld -> SentToBiller (a _SentToBiller). Errors roll back everything.
+    """
+    existing = PaymentRepository(session).get_by_key(customer_id, idempotency_key)
+    if existing is not None:
+        return _outcome(existing), False
+
+    service = _active_service(session, inquiry.biller_service_id)
+    adapter = get_adapter(service.integration_key)  # an unknown biller fails here
+    payment, created = create_payment(
+        session,
+        customer_id=customer_id,
+        idempotency_key=idempotency_key,
+        biller_service_id=inquiry.biller_service_id,
+        bill_amount=inquiry.bill_amount,
+        fee=inquiry.fee,
+        customer_inputs=inquiry.customer_inputs,
+        agent_id=agent_id,
+    )
+    if not created:  # another request with this key won the race just now
+        return _outcome(payment), False
+
+    actor = _actor(customer_id, agent_id)
+    reason, rule_id = _rejection(session, service, payment, fraud_check)
+    if reason is None:
+        reason = _hold(session, payment, actor)
+    if reason is not None:
+        payment = transition(
+            session,
+            payment.id,
+            "Rejected",
+            trigger_source=actor,
+            reason=reason,
+            status_reason=reason,
+            rejected_by_fraud_rule_id=rule_id,
+        )
         session.commit()
-        payment_id, reference = payment.id, payment.reference
-        amount = payment.bill_amount
+        return _outcome(payment), True
 
-    # ---- the biller call: no session, no transaction, no lock ---------------------------
-    result = _send(adapter, reference, inquiry.account_number, amount)
-
-    # ---- transaction 2: record the biller's answer --------------------------------------
-    with session_factory() as session:
-        payment = _record(session, payment_id, result, f"biller:{service.integration_key}")
-        session.commit()
-        outcome = _outcome(payment)
-
-    _notify(on_outcome, outcome)
-    return outcome, True
+    transition(session, payment.id, "FundsHeld", trigger_source=actor)
+    payment = transition(session, payment.id, "SentToBiller", trigger_source=actor)
+    session.commit()
+    return _SentToBiller(
+        payment_id=payment.id,
+        reference=payment.reference,
+        bill_amount=payment.bill_amount,
+        adapter=adapter,
+        trigger_source=f"biller:{service.integration_key}",
+    ), True
 
 
 def _rejection(
-    session: Session,
-    service: ServiceForPayment,
-    payment: Payment,
-    fraud_check: FraudCheck,
-    customer_id: int,
-    agent_id: int | None,
+    session: Session, service: ServiceForPayment, payment: Payment, fraud_check: FraudCheck
 ) -> tuple[str | None, int | None]:
     """(reason, fraud rule id) if the payment must be rejected, else (None, None).
 
@@ -371,8 +403,8 @@ def _rejection(
     if reason is not None:
         return reason, None
     request = PaymentCheckRequest(
-        customer_id=customer_id,
-        agent_id=agent_id,
+        customer_id=payment.customer_id,
+        agent_id=payment.agent_id,
         biller_service_id=payment.biller_service_id,
         bill_amount=payment.bill_amount,
         fee=payment.fee,
@@ -382,19 +414,18 @@ def _rejection(
     decision = fraud_check(session, request)
     if not decision.rejected:
         return None, None
-    reason = decision.reason if decision.reason and decision.reason.strip() else FRAUD_FALLBACK
     # FraudDecision has no rule_id yet (asked of Member 2); store it when it is there
-    return _short(reason), getattr(decision, "rule_id", None)
+    return _reason(decision.reason, FRAUD_FALLBACK), getattr(decision, "rule_id", None)
 
 
-def _hold(session: Session, payment: Payment, customer_id: int, actor: str) -> str | None:
+def _hold(session: Session, payment: Payment, actor: str) -> str | None:
     """Hold bill + fee on the customer's wallet; return a rejection reason or None.
 
     The wallet locks its row, checks the owner and the balance, and writes
     nothing when it refuses, so the payment is still Initiated and can be
     Rejected (FundsHeld cannot move to Rejected, so the move comes after).
     """
-    wallet = get_wallet_for_user(session, customer_id)
+    wallet = get_wallet_for_user(session, payment.customer_id)
     try:
         hold_funds(
             session,
@@ -438,9 +469,11 @@ def _record(
                 biller_reference=result.biller_reference,
             ).payment
         if result.outcome == BillerOutcome.FAILED:
-            reason = result.reason if result.reason and result.reason.strip() else REFUSED_FALLBACK
             return fail_payment(
-                session, payment_id, trigger_source=trigger_source, reason=_short(reason)
+                session,
+                payment_id,
+                trigger_source=trigger_source,
+                reason=_reason(result.reason, REFUSED_FALLBACK),
             )
         if result.outcome == BillerOutcome.UNKNOWN:
             payment = transition(
