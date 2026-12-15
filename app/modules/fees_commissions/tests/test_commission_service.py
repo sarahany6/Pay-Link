@@ -229,6 +229,12 @@ def test_public_interface_exports_the_new_names():
         assert name in fees_commissions.__all__
 
 
+def test_public_interface_exports_calculate_commission():
+    """The payment flow imports it from the package, not from commission_calculator."""
+    assert "calculate_commission" in fees_commissions.__all__
+    assert fees_commissions.calculate_commission(Decimal("2.50")) == Decimal("1.00")
+
+
 def test_module_code_imports_no_other_module():
     """Only the tests may touch other modules' tables; the module code never imports them."""
     own = "app.modules.fees_commissions"

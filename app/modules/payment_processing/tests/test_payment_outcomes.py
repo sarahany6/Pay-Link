@@ -8,12 +8,16 @@ Setup builds a real held payment the same way the pay-a-bill flow will:
 create_payment -> FundsHeld (hold_funds) -> SentToBiller (-> Unknown).
 """
 
+import ast
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select, update
 
 import app.modules.payment_processing as payment_processing
+import app.modules.payment_processing.payment_outcomes as payment_outcomes
+from app.config import RULES
 from app.modules.accounts_wallet.models import (
     AuditRecord,
     LedgerEntry,
@@ -25,6 +29,7 @@ from app.modules.accounts_wallet.services import (
     hold_funds,
     top_up,
 )
+from app.modules.fees_commissions import Commission, CommissionAlreadyRecorded
 from app.modules.fraud_checks.models import FraudRule
 from app.modules.payment_processing import (
     Payment,
@@ -656,3 +661,95 @@ def test_rejection_fields_on_a_forbidden_move_raise_invalid_transition(
         )
 
     assert snapshot(session, payment.id) == before
+
+
+# ---- complete_payment: the commissions row (Fees and Commissions) ---------------------
+def commissions_of(session, payment_id):
+    return session.scalars(
+        select(Commission).where(Commission.payment_id == payment_id)
+    ).all()
+
+
+def test_payment_outcomes_uses_only_the_fees_package_interface():
+    """calculate_commission and record_commission come from the package, no submodule."""
+    tree = ast.parse(Path(payment_outcomes.__file__).read_text(encoding="utf-8"))
+    fees_imports = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("app.modules.fees_commissions")
+    ]
+
+    assert [node.module for node in fees_imports] == ["app.modules.fees_commissions"]
+    names = {alias.name for alias in fees_imports[0].names}
+    assert {"calculate_commission", "record_commission"} <= names
+
+
+def test_complete_of_an_agent_payment_writes_one_commission_linked_to_the_credit_row(
+    session, customer, biller_service, wallet, agent, agent_wallet, commission_payer
+):
+    payment = held_payment(session, customer, biller_service, wallet, agent=agent)
+
+    result = complete_payment(session, payment.id, trigger_source=TRIGGER)
+
+    credit = result.settlement.commission_credit
+    rows = commissions_of(session, payment.id)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.ledger_entry_id == credit.id  # the agent's credit row ...
+    assert credit.wallet_id == agent_wallet.id  # ... in the agent's wallet
+    assert row.agent_id == agent.id
+    assert row.amount == D("1.00") == credit.amount  # 40% of the 2.50 fee
+    assert row.rate == RULES.agent_commission_rate
+    assert row.credited_at == credit.created_at  # the settlement time
+    assert result.commission is row
+
+
+def test_complete_of_a_customer_payment_writes_no_commission(
+    session, customer, biller_service, wallet
+):
+    payment = held_payment(session, customer, biller_service, wallet)
+
+    result = complete_payment(session, payment.id, trigger_source=TRIGGER)
+
+    assert commissions_of(session, payment.id) == []
+    assert result.commission is None
+
+
+@pytest.mark.parametrize("fee", ["0.00", "0.01"])
+def test_complete_of_an_agent_payment_writes_no_commission_when_none_was_paid(
+    session, customer, biller_service, wallet, agent, agent_wallet, fee
+):
+    """Fee 0: no commission at all. Fee 0.01: 40% is 0.004, rounded to 0.00."""
+    payment = held_payment(
+        session, customer, biller_service, wallet, agent=agent, fee=fee
+    )
+
+    result = complete_payment(session, payment.id, trigger_source=TRIGGER)
+
+    assert commissions_of(session, payment.id) == []
+    assert result.commission is None
+
+
+def test_a_failure_in_record_commission_undoes_the_settlement_too(
+    session, customer, biller_service, wallet, agent, agent_wallet, commission_payer,
+    monkeypatch,
+):
+    payment = held_payment(session, customer, biller_service, wallet, agent=agent)
+    before = snapshot(session, payment.id)
+    wallet_before = balances(session, wallet)
+
+    def broken_record_commission(*args, **kwargs):
+        raise CommissionAlreadyRecorded("simulated failure after settle_funds")
+
+    monkeypatch.setattr(payment_outcomes, "record_commission", broken_record_commission)
+
+    with pytest.raises(CommissionAlreadyRecorded):
+        complete_payment(session, payment.id, trigger_source=TRIGGER)
+
+    # same state, history, ledger and audit rows as before: settle_funds was undone
+    assert snapshot(session, payment.id) == before
+    assert snapshot(session, payment.id)[0][0] == "SentToBiller"
+    assert balances(session, wallet) == wallet_before  # the hold is still held
+    assert balances(session, agent_wallet) == (D("0.00"), D("0.00"))
+    assert commissions_of(session, payment.id) == []
