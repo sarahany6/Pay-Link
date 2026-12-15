@@ -1,7 +1,7 @@
 """Shared test helpers for the pay-a-bill flow tests: constants, the fake biller
 adapter and the setup functions. The fixtures that use them are in conftest.py.
 
-FakeBiller can be set to success, refuse or timeout (stage 3 adds pending). A
+FakeBiller can be set to success, refuse, timeout or pending (TopUpNet). A
 timeout is what the real adapters return after their 10-second limit:
 BillerOutcome.UNKNOWN. The fake records every call and, during pay(), the
 payment's state and held amount as they are in the database at that moment.
@@ -32,6 +32,7 @@ METER = "MTR-1001"
 BILLER_REFERENCE = "EC-778899"
 REFUSAL_REASON = "The payment amount is higher than the bill"  # AquaCo's AQ-07 text
 TIMEOUT_REASON = "The biller did not respond in time"
+PENDING_REASON = "Accepted, the final result will follow"  # TopUpNet's answer
 
 
 @dataclass
@@ -39,7 +40,7 @@ class FakeBiller(BillerAdapter):
     """A BillerAdapter whose answers the test chooses."""
 
     factory: sessionmaker
-    mode: str = "success"  # success | refuse | timeout
+    mode: str = "success"  # success | refuse | timeout | pending
     bill_amount: Decimal = BILL
     unreachable: bool = False
     inquiries: list = field(default_factory=list)
@@ -69,6 +70,8 @@ class FakeBiller(BillerAdapter):
             return BillerResult(BillerOutcome.FAILED, error_code="AQ-07", reason=REFUSAL_REASON)
         if self.mode == "timeout":
             return BillerResult(BillerOutcome.UNKNOWN, reason=TIMEOUT_REASON)
+        if self.mode == "pending":
+            return BillerResult(BillerOutcome.PENDING, reason=PENDING_REASON)
         raise AssertionError(f"unknown fake mode {self.mode!r}")
 
     def query_status(self, payment_reference):
