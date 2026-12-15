@@ -4,7 +4,10 @@ The session is passed in and is never committed here: the caller owns the
 transaction (same rule as the wallet service). The repository only flushes.
 """
 
-from sqlalchemy import select
+from collections.abc import Collection
+from datetime import datetime
+
+from sqlalchemy import Row, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,6 +15,17 @@ from app.modules.payment_processing.idempotency import DuplicateKey
 from app.modules.payment_processing.models import Payment
 
 IDEMPOTENCY_CONSTRAINT = "uq_payments_customer_id_idempotency_key"
+# The columns of a PaymentSummary (payment_queries.py), named like its fields.
+SUMMARY_COLUMNS = (
+    Payment.id,
+    Payment.reference,
+    Payment.biller_service_id,
+    Payment.state,
+    Payment.bill_amount,
+    Payment.fee,
+    Payment.created_at,
+    Payment.requery_count,
+)
 
 
 def _violated_constraint(error: IntegrityError) -> str | None:
@@ -72,3 +86,35 @@ class PaymentRepository:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).first()
+
+    # ---- read-only rows for other modules (see payment_queries.py) -------------------
+    # These select columns, not Payment objects: the values come straight from
+    # the database even if an older copy of the payment is in this session, and
+    # nothing a caller does with them can change a payment.
+    def summary_rows_by_references(self, references: Collection[str]) -> list[Row]:
+        return list(
+            self._session.execute(
+                select(*SUMMARY_COLUMNS).where(Payment.reference.in_(references))
+            )
+        )
+
+    def summary_rows_for_services(
+        self,
+        biller_service_ids: Collection[int],
+        *,
+        created_from: datetime,
+        created_before: datetime,
+        states: Collection[str],
+    ) -> list[Row]:
+        return list(
+            self._session.execute(
+                select(*SUMMARY_COLUMNS)
+                .where(
+                    Payment.biller_service_id.in_(biller_service_ids),
+                    Payment.created_at >= created_from,
+                    Payment.created_at < created_before,
+                    Payment.state.in_(states),
+                )
+                .order_by(Payment.id)
+            )
+        )

@@ -11,6 +11,11 @@ _EXPORTS = {
     "ledger_service": ("ledger_service", None),
     "wallet_service": ("wallet_service", None),
 
+    # Errors other modules translate (the pay-a-bill flow turns these two
+    # into a Rejected payment)
+    "AccountBlocked": ("exceptions", "AccountBlocked"),
+    "InsufficientFunds": ("exceptions", "InsufficientFunds"),
+
     # Account service
     "register_customer": ("account_service", "register_customer"),
 

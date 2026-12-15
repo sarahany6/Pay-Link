@@ -7,6 +7,8 @@ from app.modules.biller_integration.adapters.base import (  # noqa: F401
     BillerAdapter, BillerOutcome, BillerResult, BillerUnavailableError)
 from app.modules.biller_integration.factory import (  # noqa: F401
     UnknownBillerError, get_adapter)
+from app.modules.biller_integration.callbacks import (  # noqa: F401
+    register_callback_handler)
 
 __all__ = [
     "BillerAdapter",
@@ -15,4 +17,5 @@ __all__ = [
     "BillerUnavailableError",
     "UnknownBillerError",
     "get_adapter",
+    "register_callback_handler"
 ]
