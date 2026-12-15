@@ -36,4 +36,3 @@ def test_unknown_message_says_it_is_being_processed():
 def test_unsupported_outcome_is_rejected():
     with pytest.raises(ValueError):
         render_message(make_event("Initiated"))
-        

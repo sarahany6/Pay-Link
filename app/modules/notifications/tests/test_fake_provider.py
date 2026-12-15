@@ -21,4 +21,3 @@ def test_provider_can_come_back_up():
     provider.is_down = False
     provider.send("01000000000", "hello")
     assert len(provider.sent) == 1
-    

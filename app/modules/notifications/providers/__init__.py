@@ -6,7 +6,7 @@ from app.modules.notifications.providers.base import (
 )
 from app.modules.notifications.providers.fake import FakeProvider
 
-all = [
+__all__ = [
     "FakeProvider",
     "NotificationProvider",
     "ProviderError",
