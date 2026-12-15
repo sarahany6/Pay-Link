@@ -55,7 +55,7 @@ def _require_rate(rate: Any) -> None:
         raise InvalidCommission(f"rate must be between 0 and {MAX_RATE}")
 
 
-def _require_aware(credited_at: Any) -> None:
+def _require_timezone_aware(credited_at: Any) -> None:
     # a date is not a datetime; utcoffset() is None for a naive datetime
     if not isinstance(credited_at, datetime) or credited_at.utcoffset() is None:
         raise InvalidCommission("credited_at must be a timezone-aware datetime")
@@ -82,7 +82,7 @@ def record_commission(
     """
     _require_amount(amount)
     _require_rate(rate)
-    _require_aware(credited_at)
+    _require_timezone_aware(credited_at)
 
     existing = session.scalar(
         select(Commission.id)

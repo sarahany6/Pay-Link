@@ -224,7 +224,7 @@ def test_new_errors_belong_to_this_module():
     assert issubclass(InvalidCommission, FeesCommissionsError)
 
 
-def test_public_interface_exports_record_commission():
+def test_public_interface_exports_the_new_names():
     for name in ("record_commission", "CommissionAlreadyRecorded", "InvalidCommission"):
         assert name in fees_commissions.__all__
 
