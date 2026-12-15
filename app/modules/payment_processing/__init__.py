@@ -4,11 +4,24 @@ Public interface: the models, the two core operations (create_payment,
 transition), the two outcomes (complete_payment, fail_payment), the error a
 late or duplicate outcome raises (InvalidTransition), and the read functions
 for other modules (get_payments_by_references, list_payments_for_services,
-which return frozen PaymentSummary copies). The repository, the state machine
-and the idempotency helper are internal building blocks.
+which return frozen PaymentSummary copies), and the pay-a-bill flow
+(inquire_bill, pay_bill, their frozen data classes and their two errors). The
+repository, the state machine and the idempotency helper are internal building
+blocks.
 """
 
+from app.modules.payment_processing.exceptions import (
+    BillInquiryUnavailable,
+    PaymentRequestInvalid,
+)
 from app.modules.payment_processing.models import Payment, PaymentStateChange
+from app.modules.payment_processing.pay_flow import (
+    BillInquiry,
+    PaymentCheckRequest,
+    PaymentOutcome,
+    inquire_bill,
+    pay_bill,
+)
 from app.modules.payment_processing.payment_outcomes import (
     CompletionResult,
     complete_payment,
@@ -26,15 +39,22 @@ from app.modules.payment_processing.payment_service import (
 from app.modules.payment_processing.state import InvalidTransition
 
 __all__ = [
+    "BillInquiry",
+    "BillInquiryUnavailable",
     "CompletionResult",
     "InvalidTransition",
     "Payment",
+    "PaymentCheckRequest",
+    "PaymentOutcome",
+    "PaymentRequestInvalid",
     "PaymentStateChange",
     "PaymentSummary",
     "complete_payment",
     "create_payment",
     "fail_payment",
     "get_payments_by_references",
+    "inquire_bill",
     "list_payments_for_services",
+    "pay_bill",
     "transition",
 ]

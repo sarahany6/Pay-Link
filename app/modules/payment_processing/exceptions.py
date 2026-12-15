@@ -26,3 +26,14 @@ class InvalidStatusFields(PaymentProcessingError, ValueError):
     Rejected or Failed, and a status reason must not be blank or longer than
     the 255-character column.
     """
+
+
+class PaymentRequestInvalid(PaymentProcessingError, ValueError):
+    """The request cannot become a payment: the service is unknown or not
+    available, or a required customer input is missing. No Payment is created
+    (an input error, like a failed inquiry: nothing was reserved)."""
+
+
+class BillInquiryUnavailable(PaymentProcessingError):
+    """The biller could not be reached for the bill inquiry. No Payment is
+    created and the flow ends (step 1 of the Pay a Bill sequence diagram)."""
