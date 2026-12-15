@@ -1,4 +1,5 @@
-"""complete_payment, fail_payment and the rejection fields of transition().
+"""complete_payment (with its commissions row), fail_payment and the rejection
+fields of transition().
 
 Real PostgreSQL, one connection (the `session` fixture is rolled back after
 each test). The money is checked through the wallet's public read functions
@@ -314,7 +315,7 @@ def test_complete_of_an_agent_payment_pays_40_percent_of_the_fee(
     assert ledger_count(session, payment.id, "Commission") == 2
     assert balances(session, agent_wallet) == (D("1.00"), D("0.00"))  # 40% of 2.50
     assert ledger_sum(session, system_account_id=commission_payer.id) == D("-1.00")
-    # the agent's credit row is what the commissions table will point to later
+    # the agent's credit row is what the commissions row points to (tests below)
     assert result.settlement.commission_credit.wallet_id == agent_wallet.id
     assert result.settlement.commission_credit.amount == D("1.00")
     assert balances(session, wallet) == (D("97.50"), D("0.00"))  # customer pays
@@ -748,8 +749,9 @@ def test_a_failure_in_record_commission_undoes_the_settlement_too(
         complete_payment(session, payment.id, trigger_source=TRIGGER)
 
     # same state, history, ledger and audit rows as before: settle_funds was undone
-    assert snapshot(session, payment.id) == before
-    assert snapshot(session, payment.id)[0][0] == "SentToBiller"
+    after = snapshot(session, payment.id)
+    assert after == before
+    assert after[0][0] == "SentToBiller"
     assert balances(session, wallet) == wallet_before  # the hold is still held
     assert balances(session, agent_wallet) == (D("0.00"), D("0.00"))
     assert commissions_of(session, payment.id) == []
