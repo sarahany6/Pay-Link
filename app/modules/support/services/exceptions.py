@@ -1,4 +1,4 @@
-"""Errors raised by the Support account management service.
+"""Errors raised by Support services.
 
 Routes translate these into HTTP responses; services only raise them.
 """
@@ -14,6 +14,10 @@ class InvalidSupportEmployee(SupportModuleError):
 
 class TargetUserNotFound(SupportModuleError):
     """No user exists with the given id."""
+
+
+class PaymentNotFound(SupportModuleError):
+    """No payment exists with the given exact reference."""
 
 
 class InvalidTargetRole(SupportModuleError):

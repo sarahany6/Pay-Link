@@ -10,6 +10,9 @@ from app.modules.payment_processing import register_payment_callbacks
 from app.modules.support.routes.account_management_routes import (
     router as support_account_router,
 )
+from app.modules.support.routes.payment_support_routes import (
+    router as support_payment_router,
+)
 from app.shared.database import SessionLocal
 
 app = FastAPI(
@@ -32,6 +35,7 @@ app.include_router(topup_router)
 app.include_router(refund_router)
 app.include_router(biller_callback_router)
 app.include_router(support_account_router)
+app.include_router(support_payment_router)
 
 # TopUpNet callbacks complete or fail the payment through Payment Processing.
 # on_outcome stays the default (nobody) until the notifications are wired.
