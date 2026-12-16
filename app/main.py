@@ -7,6 +7,8 @@ from app.modules.accounts_wallet.routes.topup_routes import router as topup_rout
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
 from app.modules.biller_integration.callbacks import router as biller_callback_router
 from app.modules.payment_processing import register_payment_callbacks
+from app.modules.payment_processing.routes.dependencies import get_on_outcome
+from app.modules.payment_processing.routes.payment_routes import router as payment_router
 from app.modules.support.routes.account_management_routes import (
     router as support_account_router,
 )
@@ -36,7 +38,8 @@ app.include_router(refund_router)
 app.include_router(biller_callback_router)
 app.include_router(support_account_router)
 app.include_router(support_payment_router)
+app.include_router(payment_router)
 
-# TopUpNet callbacks complete or fail the payment through Payment Processing.
-# on_outcome stays the default (nobody) until the notifications are wired.
-register_payment_callbacks(session_factory=SessionLocal)
+# TopUpNet callbacks complete or fail the payment through Payment Processing and
+# notify the customer with the same on_outcome as the pay route.
+register_payment_callbacks(session_factory=SessionLocal, on_outcome=get_on_outcome())

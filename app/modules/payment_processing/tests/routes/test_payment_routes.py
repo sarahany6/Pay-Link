@@ -150,8 +150,10 @@ def test_client_cannot_send_the_amount_or_the_agent(
     session, make_client, customer, wallet, meter_service, fake_biller, field, value
 ):
     client = make_client(customer)
+    body = pay_body(meter_service)
+    body[field] = value  # added to the body itself (pay_body's total= is expected_total)
 
-    response = client.post("/payments", json=pay_body(meter_service, **{field: value}))
+    response = client.post("/payments", json=body)
 
     assert response.status_code == 422
     assert payment_count(session) == 0
