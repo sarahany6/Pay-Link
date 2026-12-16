@@ -6,14 +6,14 @@ Approved with credit_ledger_entry_id NULL ("credit pending retry") and
 credit_refund can simply be called again. The payment itself stays Completed.
 
 Duplicate protection:
-- one active (Requested or Approved) refund per payment;
+- one active (Requested or uncredited Approved) refund per payment;
+- the Payment row is locked while the refundable amount is checked and the
+  request is created, so concurrent requests cannot exceed its bill amount;
 - credit_refund locks the refund row (SELECT ... FOR UPDATE) and returns the
   existing credit if there is one, so a retry never credits twice;
 - refunds.credit_ledger_entry_id is UNIQUE, the database backstop.
 
-Not done here (the payments module checks them before calling): that the
-payment is Completed, belongs to the customer, and that `amount` is within
-what was paid.
+Refunds cover only the bill amount; the payment fee is non-refundable.
 
 Transaction ownership: these functions only flush; the caller commits.
 """
@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.accounts_wallet.models import LedgerEntry, Refund, User, Wallet
@@ -38,10 +38,12 @@ from app.modules.accounts_wallet.services.exceptions import (
     WalletNotFound,
 )
 from app.modules.accounts_wallet.services.wallet_service import _money, lock_wallets
+from app.modules.payment_processing.models import Payment
 
 REQUESTED = "Requested"
 APPROVED = "Approved"
 REJECTED = "Rejected"
+COMPLETED = "Completed"
 SUPPORT_ROLE = "SupportEmployee"
 CUSTOMER_ROLE = "Customer"
 ACTIVE_STATUS = "Active"
@@ -111,9 +113,14 @@ def request_refund(
 ) -> Refund:
     """Create a refund request (status Requested).
 
+    Refunds are limited to the remaining bill amount (never the fee). A new
+    request is allowed after an Approved refund has been credited, but the
+    approved amount remains counted against the bill amount.
+
     Raises InvalidAmount, InvalidRefund, WalletNotFound and
-    DuplicateRefundRequest (the payment already has a Requested or Approved
-    refund; a Rejected one does not block a new request).
+    DuplicateRefundRequest (the payment already has a Requested or uncredited
+    Approved refund; a Rejected or credited Approved refund does not block a
+    new request).
     """
     amount = _money("amount", amount)
     reason = _text("reason", reason, required=True)
@@ -126,6 +133,19 @@ def request_refund(
     if customer is None or customer.role != CUSTOMER_ROLE:
         raise InvalidRefund(f"user {customer_id} is not a customer")
 
+    payment = session.scalars(
+        select(Payment)
+        .where(Payment.id == payment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if payment is None:
+        raise InvalidRefund(f"payment {payment_id} not found")
+    if payment.customer_id != customer_id:
+        raise InvalidRefund(f"payment {payment_id} does not belong to customer {customer_id}")
+    if payment.state != COMPLETED:
+        raise InvalidRefund(f"payment {payment_id} is not completed")
+
     # Lock the customer's wallet so two requests for one payment run in turn.
     wallet = _customer_wallet(session, customer_id)
     lock_wallets(session, {wallet.id})
@@ -133,12 +153,31 @@ def request_refund(
     active = session.scalars(
         select(Refund.id).where(
             Refund.payment_id == payment_id,
-            Refund.status.in_((REQUESTED, APPROVED)),
+            or_(
+                Refund.status == REQUESTED,
+                (Refund.status == APPROVED)
+                & Refund.credit_ledger_entry_id.is_(None),
+            ),
         )
     ).first()
     if active is not None:
         raise DuplicateRefundRequest(
             f"payment {payment_id} already has an active refund ({active})"
+        )
+
+    refunded_amount = session.scalar(
+        select(func.sum(Refund.amount)).where(
+            Refund.payment_id == payment_id,
+            Refund.status.in_((REQUESTED, APPROVED)),
+        )
+    )
+    if refunded_amount is None:
+        refunded_amount = Decimal("0.00")
+
+    remaining_refundable = payment.bill_amount - refunded_amount
+    if amount > remaining_refundable:
+        raise InvalidRefund(
+            "refund amount exceeds the remaining refundable bill amount"
         )
 
     refund = Refund(

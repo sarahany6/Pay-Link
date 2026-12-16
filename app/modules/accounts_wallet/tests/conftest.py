@@ -13,11 +13,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from app.shared.auth.password import hash_password
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
-
-from app.shared.auth.password import hash_password
 
 ROOT = str(Path(__file__).resolve().parents[4])
 if ROOT not in sys.path:
