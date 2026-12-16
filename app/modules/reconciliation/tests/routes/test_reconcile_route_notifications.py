@@ -1,9 +1,9 @@
 """POST /admin/reconciliation/settlement-files/{file_id}/reconcile notifies the
 customers of the payments it completed or failed, after its commit.
 
-on_outcome comes from the get_on_outcome dependency (the same one the pay
-route and the TopUpNet callbacks use); the test client records it in
-`route_outcomes` (see conftest.py).
+on_outcome comes from the get_on_outcome dependency, which reads the shared
+notifier app/main.py stores in app.state.on_outcome; the test client records
+it in `route_outcomes` instead (see conftest.py).
 """
 
 from app.modules.reconciliation.tests.conftest import csv_text, state_of
@@ -32,8 +32,21 @@ def test_reconcile_notifies_each_resolved_payment_once_after_the_commit(
     assert state_of(session, unknown.id) == "Completed"
 
 
-def test_reconciliation_routes_use_the_payment_notifications():
-    from app.modules.payment_processing.routes import dependencies as payments
-    from app.modules.reconciliation.routes import dependencies as reconciliation
+def test_main_gives_the_reconciliation_routes_the_shared_notifier():
+    from app.main import app
+    from app.modules.payment_processing.routes.dependencies import get_on_outcome
 
-    assert reconciliation.get_on_outcome() is payments.get_on_outcome()
+    assert app.state.on_outcome is get_on_outcome()
+
+
+def test_an_app_without_a_notifier_notifies_nobody():
+    from types import SimpleNamespace
+
+    from starlette.datastructures import State
+
+    from app.modules.reconciliation.routes.dependencies import get_on_outcome
+
+    request = SimpleNamespace(app=SimpleNamespace(state=State()))
+    notify = get_on_outcome(request)
+
+    assert notify(object()) is None

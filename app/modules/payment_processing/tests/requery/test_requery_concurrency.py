@@ -72,4 +72,3 @@ def test_on_outcome_runs_only_after_the_payment_is_committed(engine, committed):
     run_due_requeries(factory, NOW, adapter_factory=lambda key: biller, on_outcome=on_outcome)
 
     assert seen == ["Completed"]
-

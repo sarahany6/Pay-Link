@@ -9,9 +9,6 @@ from datetime import date
 from fastapi import HTTPException, Request, status
 
 from app.modules.payment_processing import PaymentOutcome
-from app.modules.payment_processing.routes.dependencies import (
-    get_on_outcome as get_payment_on_outcome,
-)
 from app.modules.reconciliation.reconciliation_service import today_in_cairo
 
 NOT_UTF8 = "the file is not UTF-8 text"
@@ -22,10 +19,19 @@ def get_today() -> date:
     return today_in_cairo()
 
 
-def get_on_outcome() -> Callable[[PaymentOutcome], None]:
-    """The customer notification for a payment reconcile completed or failed:
-    the same shared on_outcome as the pay route and the TopUpNet callbacks."""
-    return get_payment_on_outcome()
+def _notify_nobody(outcome: PaymentOutcome) -> None:
+    """Used by an app that has no notifier (e.g. a test app)."""
+
+
+def get_on_outcome(request: Request) -> Callable[[PaymentOutcome], None]:
+    """The customer notification for a payment reconcile completed or failed.
+
+    app/main.py builds one shared notifier and stores it in app.state.on_outcome
+    (the same object the pay route, the TopUpNet callbacks and the scheduler
+    use). It is read from there, so Reconciliation never imports another
+    module's routes. An app without it notifies nobody.
+    """
+    return getattr(request.app.state, "on_outcome", _notify_nobody)
 
 
 async def read_csv_body(request: Request) -> str:

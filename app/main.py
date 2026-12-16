@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     task = None
     if scheduler_enabled():
         scheduler = Scheduler(
-            SessionLocal, adapter_factory=get_adapter, on_outcome=get_on_outcome()
+            SessionLocal, adapter_factory=get_adapter, on_outcome=app.state.on_outcome
         )
         task = asyncio.create_task(run_forever(scheduler))
     yield
@@ -71,6 +71,9 @@ app.include_router(payment_router)
 app.include_router(catalog_router)
 app.include_router(reconciliation_router)
 
-# TopUpNet callbacks complete or fail the payment through Payment Processing and
-# notify the customer with the same on_outcome as the pay route.
-register_payment_callbacks(session_factory=SessionLocal, on_outcome=get_on_outcome())
+# One shared customer notifier (SMS + push). The pay route gets it through its
+# own dependency (get_on_outcome is cached, so it is this same object); the
+# reconciliation routes and the scheduler read it from app.state, and the
+# TopUpNet callbacks get it here.
+app.state.on_outcome = get_on_outcome()
+register_payment_callbacks(session_factory=SessionLocal, on_outcome=app.state.on_outcome)

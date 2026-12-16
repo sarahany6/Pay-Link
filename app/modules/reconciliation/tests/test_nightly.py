@@ -1,6 +1,6 @@
 """run_nightly_reconciliation(session_factory, business_date): what the
-re-query/reconciliation scheduler will call once a night. The scheduler
-itself is not built yet.
+scheduler (app/scheduler.py) calls once a night. Its notifications are tested
+in test_reconcile_notifications.py.
 
 Agreed rules:
   - Every settlement file of that business date that has no report yet is

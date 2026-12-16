@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.payment_processing.idempotency import DuplicateKey
 from app.modules.payment_processing.models import Payment, PaymentStateChange
+from app.modules.payment_processing.state.states import SentToBiller, Unknown
 
 IDEMPOTENCY_CONSTRAINT = "uq_payments_customer_id_idempotency_key"
 # The columns of a PaymentSummary (payment_queries.py), named like its fields.
@@ -94,7 +95,7 @@ class PaymentRepository:
             self._session.scalars(
                 select(Payment.id)
                 .where(
-                    Payment.state == "Unknown",
+                    Payment.state == Unknown.name,
                     Payment.next_requery_at.is_not(None),
                     Payment.next_requery_at <= now,
                 )
@@ -110,8 +111,8 @@ class PaymentRepository:
                 select(Payment.id)
                 .join(PaymentStateChange, PaymentStateChange.payment_id == Payment.id)
                 .where(
-                    Payment.state == "SentToBiller",
-                    PaymentStateChange.to_state == "SentToBiller",
+                    Payment.state == SentToBiller.name,
+                    PaymentStateChange.to_state == SentToBiller.name,
                     PaymentStateChange.changed_at < entered_before,
                 )
                 .order_by(PaymentStateChange.changed_at, Payment.id)
@@ -123,7 +124,7 @@ class PaymentRepository:
         return self._session.scalar(
             select(func.max(PaymentStateChange.changed_at)).where(
                 PaymentStateChange.payment_id == payment_id,
-                PaymentStateChange.to_state == "Unknown",
+                PaymentStateChange.to_state == Unknown.name,
             )
         )
 

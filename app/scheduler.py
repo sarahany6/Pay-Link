@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.config import RULES
+from app.modules.biller_integration import BillerAdapter
 from app.modules.payment_processing import (
     PaymentOutcome,
     run_due_requeries,
@@ -57,7 +58,7 @@ class Scheduler:
         self,
         session_factory: Callable[[], Session],
         *,
-        adapter_factory: Callable,
+        adapter_factory: Callable[[str], BillerAdapter],
         on_outcome: Callable[[PaymentOutcome], None],
         nightly_at: time = RULES.nightly_reconciliation_time,
     ) -> None:
@@ -68,17 +69,28 @@ class Scheduler:
         self.last_nightly_date: date | None = None  # Cairo date it last ran
 
     def tick(self, now: datetime) -> None:
-        self._step("stale SentToBiller sweep", sweep_stale_sent_to_biller,
-                   self._session_factory, now)
-        self._step("due re-queries", run_due_requeries, self._session_factory, now,
-                   adapter_factory=self._adapter_factory, on_outcome=self._on_outcome)
+        factory = self._session_factory
+        self._step("stale SentToBiller sweep", sweep_stale_sent_to_biller, factory, now)
+        self._step(
+            "due re-queries",
+            run_due_requeries,
+            factory,
+            now,
+            adapter_factory=self._adapter_factory,
+            on_outcome=self._on_outcome,
+        )
         cairo_now = now.astimezone(CAIRO)
         if self._nightly_due(cairo_now):
             # marked before it runs: a failing night is logged, not retried every tick
             self.last_nightly_date = cairo_now.date()
-            self._step("nightly reconciliation", run_nightly_reconciliation,
-                       self._session_factory, cairo_now.date() - timedelta(days=1),
-                       on_outcome=self._on_outcome)
+            yesterday = cairo_now.date() - timedelta(days=1)
+            self._step(
+                "nightly reconciliation",
+                run_nightly_reconciliation,
+                factory,
+                yesterday,
+                on_outcome=self._on_outcome,
+            )
 
     def _nightly_due(self, cairo_now: datetime) -> bool:
         return (
