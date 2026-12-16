@@ -29,7 +29,6 @@ class Row:
     max_amount: Decimal | None = None
 
 
-
 def all_rules():
     return [
         Row("DailyLimit", id=1),
