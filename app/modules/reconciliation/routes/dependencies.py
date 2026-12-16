@@ -3,18 +3,18 @@
 Tests replace get_today with app.dependency_overrides.
 """
 
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import HTTPException, Request, status
 
-from app.modules.reconciliation.reconciliation_service import CAIRO
+from app.modules.reconciliation.reconciliation_service import today_in_cairo
 
 NOT_UTF8 = "the file is not UTF-8 text"
 
 
 def get_today() -> date:
     """A report's run_date: today in Cairo, the same as reconcile's default."""
-    return datetime.now(CAIRO).date()
+    return today_in_cairo()
 
 
 async def read_csv_body(request: Request) -> str:

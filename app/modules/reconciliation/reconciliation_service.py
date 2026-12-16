@@ -71,6 +71,11 @@ EXPECTED_IN_FILE = ("Completed", "Unknown")
 MAX_REQUERIES = len(RULES.requery_delays_minutes)
 
 
+def today_in_cairo() -> date:
+    """The default run_date of a report (the routes' get_today uses it too)."""
+    return datetime.now(CAIRO).date()
+
+
 def _cairo_day(business_date: date) -> tuple[datetime, datetime]:
     """[start, end) of the business date in Cairo time (summer time included)."""
     start = datetime.combine(business_date, time.min, tzinfo=CAIRO)
@@ -180,7 +185,7 @@ def reconcile(
 
     report = ReconciliationReport(
         settlement_file_id=settlement_file.id,
-        run_date=run_date or datetime.now(CAIRO).date(),
+        run_date=run_date or today_in_cairo(),
         generated_at=datetime.now(UTC),
     )
     session.add(report)

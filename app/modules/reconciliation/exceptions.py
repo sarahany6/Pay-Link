@@ -1,7 +1,8 @@
 """Errors raised by the Reconciliation services.
 
-Callers (the nightly job, later an API route) translate these; the services
-only raise them.
+Callers translate these; the services only raise them. The admin routes
+(routes/reconciliation_routes.py) turn them into 422, 409 and 404; the
+nightly run (nightly.py) logs them and goes on with the next file.
 """
 
 

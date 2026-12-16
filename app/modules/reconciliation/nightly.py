@@ -1,6 +1,7 @@
 """run_nightly_reconciliation: reconcile every new settlement file of one day.
 
-The scheduler (not built yet) will call it once a night with SessionLocal.
+The scheduler (the next step, not built yet) will call it once a night with
+SessionLocal.
 Each file is reconciled in its own session and committed on its own, so one
 bad file cannot undo or stop the others: its error is logged, its session is
 rolled back (closed without a commit), and the run goes on. A second run for
