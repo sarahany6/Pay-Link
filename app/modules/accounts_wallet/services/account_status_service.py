@@ -27,7 +27,7 @@ def expire_user_blocks(user_id: int, *, now: datetime | None = None) -> bool:
         user = session.scalars(
             select(User)
             .where(User.id == user_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         ).first()
         if user is None:
             return False
