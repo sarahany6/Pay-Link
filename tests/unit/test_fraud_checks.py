@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
-
 from app.config import RULES
 from app.modules.fraud_checks.rules import (
     FraudConfigurationError,
@@ -257,6 +256,35 @@ def test_duplicate_daily_limit_rules_raise_when_one_is_inactive():
         FraudConfigurationError, match="duplicate fraud rule types: DailyLimit"
     ):
         build_chain(rules)
+
+
+def test_multiple_velocity_limit_rules_are_supported():
+    rules = [rule for rule in all_rules() if rule.rule_type != "VelocityLimit"]
+    rules.extend(
+        Row(
+            "VelocityLimit",
+            id=rule_id,
+            max_payments=5,
+            window_seconds=window_seconds,
+            block_minutes=10,
+        )
+        for rule_id, window_seconds in ((5, 30), (6, 120), (7, 60))
+    )
+
+    current = build_chain(rules)
+    chain_order = []
+    while current is not None:
+        chain_order.append(current.rule_type)
+        current = current._next
+
+    assert chain_order == [
+        "BlockedAccount",
+        "SingleAmountLimit",
+        "DailyLimit",
+        "VelocityLimit",
+        "VelocityLimit",
+        "VelocityLimit",
+    ]
 
 
 def test_incomplete_rule_row_is_rejected():

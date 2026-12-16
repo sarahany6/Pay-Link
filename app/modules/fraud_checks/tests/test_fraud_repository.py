@@ -9,8 +9,6 @@ from app.modules.payment_processing.models.payment import Payment
 from sqlalchemy import inspect
 from sqlalchemy.orm.attributes import NO_VALUE
 
-pytest_plugins = ("app.modules.payment_processing.tests.conftest",)
-
 
 def add_rule(session, *, is_active: bool) -> FraudRule:
     rule = FraudRule(rule_type="DailyLimit", is_active=is_active)

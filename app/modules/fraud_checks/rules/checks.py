@@ -221,7 +221,8 @@ def build_chain(rules: Iterable[FraudRuleLike]) -> FraudCheck | None:
     duplicate_types = [
         rule_type
         for rule_type in CHAIN_ORDER
-        if sum(rule.rule_type == rule_type for rule in all_rules) > 1
+        if rule_type != "VelocityLimit"
+        and sum(rule.rule_type == rule_type for rule in all_rules) > 1
     ]
     if duplicate_types:
         duplicates = ", ".join(duplicate_types)
