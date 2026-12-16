@@ -32,7 +32,8 @@ class User(Base):
         ),
         CheckConstraint("status IN ('Active','Blocked')", name="status_valid"),
         CheckConstraint(
-            "status='Blocked' OR (blocked_until IS NULL AND block_reason IS NULL)",
+            "status='Blocked' OR (blocked_until IS NULL AND block_reason IS NULL "
+            "AND velocity_blocked_until IS NULL AND velocity_block_reason IS NULL)",
             name="block_fields_only_if_blocked",
         ),
         CheckConstraint(
@@ -64,6 +65,10 @@ class User(Base):
         DateTime(timezone=True)
     )
     block_reason: Mapped[str | None] = mapped_column(String(255))
+    velocity_blocked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    velocity_block_reason: Mapped[str | None] = mapped_column(String(255))
     verification_level_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("verification_levels.id")
     )

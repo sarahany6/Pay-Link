@@ -3,8 +3,6 @@
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
-
 from app.modules.accounts_wallet import LedgerEntry, User, Wallet
 from app.modules.accounts_wallet.services import (
     account_service,
@@ -16,6 +14,7 @@ from app.modules.accounts_wallet.services.exceptions import (
     InvalidUserData,
     VerificationLevelNotFound,
 )
+from sqlalchemy import func, select
 
 
 def count(session, model):

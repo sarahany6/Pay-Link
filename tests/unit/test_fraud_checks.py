@@ -8,7 +8,12 @@ from decimal import Decimal
 import pytest
 
 from app.config import RULES
-from app.modules.fraud_checks.rules import PaymentContext, build_chain, run_fraud_checks
+from app.modules.fraud_checks.rules import (
+    FraudConfigurationError,
+    PaymentContext,
+    build_chain,
+    run_fraud_checks,
+)
 
 NOW = datetime(2026, 12, 15, 12, 0, 0)
 
@@ -16,6 +21,7 @@ NOW = datetime(2026, 12, 15, 12, 0, 0)
 @dataclass
 class Row:
     rule_type: str
+    id: int
     is_active: bool = True
     max_payments: int | None = None
     window_seconds: int | None = None
@@ -26,11 +32,18 @@ class Row:
 
 def all_rules():
     return [
-        Row("DailyLimit"),
-        Row("VelocityLimit", max_payments=5, window_seconds=60, block_minutes=10),
-        Row("BlockedAccount"),
+        Row("DailyLimit", id=1),
+        Row(
+            "VelocityLimit",
+            id=2,
+            max_payments=5,
+            window_seconds=60,
+            block_minutes=10,
+        ),
+        Row("BlockedAccount", id=3),
         Row(
             "SingleAmountLimit",
+            id=4,
             min_amount=RULES.min_single_payment,
             max_amount=RULES.max_single_payment,
         ),
@@ -187,6 +200,21 @@ def test_chain_stops_at_the_first_rejection():
     assert decision.rule_type == "BlockedAccount"
 
 
+def test_all_required_active_rules_use_the_existing_chain_order():
+    current = build_chain(all_rules())
+    chain_order = []
+    while current is not None:
+        chain_order.append(current.rule_type)
+        current = current._next
+
+    assert chain_order == [
+        "BlockedAccount",
+        "SingleAmountLimit",
+        "DailyLimit",
+        "VelocityLimit",
+    ]
+
+
 def test_inactive_rules_are_skipped():
     rules = [
         replace_active(r) if r.rule_type == "SingleAmountLimit" else r
@@ -195,18 +223,62 @@ def test_inactive_rules_are_skipped():
     assert not run_fraud_checks(rules, ctx(amount=Decimal("4.00"))).rejected
 
 
-def test_no_active_rules_allows_everything():
-    assert build_chain([]) is None
-    assert not run_fraud_checks([], ctx(amount=Decimal("4.00"))).rejected
+def test_all_required_rules_inactive_allows_everything():
+    rules = [replace_active(rule) for rule in all_rules()]
+
+    assert build_chain(rules) is None
+    assert not run_fraud_checks(rules, ctx(amount=Decimal("4.00"))).rejected
+
+
+@pytest.mark.parametrize(
+    "missing_type",
+    ["BlockedAccount", "SingleAmountLimit", "DailyLimit", "VelocityLimit"],
+)
+def test_missing_required_rule_raises_configuration_error(missing_type):
+    rules = [rule for rule in all_rules() if rule.rule_type != missing_type]
+
+    with pytest.raises(FraudConfigurationError, match=missing_type):
+        build_chain(rules)
+
+
+def test_duplicate_active_daily_limit_rules_raise_configuration_error():
+    rules = [*all_rules(), Row("DailyLimit", id=5)]
+
+    with pytest.raises(
+        FraudConfigurationError, match="duplicate fraud rule types: DailyLimit"
+    ):
+        build_chain(rules)
+
+
+def test_duplicate_daily_limit_rules_raise_when_one_is_inactive():
+    rules = [*all_rules(), Row("DailyLimit", id=5, is_active=False)]
+
+    with pytest.raises(
+        FraudConfigurationError, match="duplicate fraud rule types: DailyLimit"
+    ):
+        build_chain(rules)
 
 
 def test_incomplete_rule_row_is_rejected():
+    rules = all_rules()
+    incomplete_velocity = Row("VelocityLimit", id=5)
+    rules = [
+        incomplete_velocity if rule.rule_type == "VelocityLimit" else rule
+        for rule in rules
+    ]
     with pytest.raises(ValueError, match="needs"):
-        build_chain([Row("VelocityLimit")])
+        build_chain(rules)
+
+    rules = all_rules()
+    incomplete_single = Row("SingleAmountLimit", id=6)
+    rules = [
+        incomplete_single if rule.rule_type == "SingleAmountLimit" else rule
+        for rule in rules
+    ]
     with pytest.raises(ValueError, match="needs"):
-        build_chain([Row("SingleAmountLimit")])
+        build_chain(rules)
     with pytest.raises(ValueError, match="unknown"):
-        build_chain([Row("Mystery")])
+        build_chain([*all_rules(), Row("Mystery", id=7)])
 
 
 def replace_active(row):

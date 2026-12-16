@@ -68,7 +68,10 @@ from app.modules.payment_processing.exceptions import (
     PaymentRequestInvalid,
 )
 from app.modules.payment_processing.models import Payment
-from app.modules.payment_processing.payment_outcomes import complete_payment, fail_payment
+from app.modules.payment_processing.payment_outcomes import (
+    complete_payment,
+    fail_payment,
+)
 from app.modules.payment_processing.payment_service import (
     MAX_STATUS_REASON,
     create_payment,
@@ -113,6 +116,7 @@ class PaymentCheckRequest:
     """What the injected fraud check is told about the payment."""
 
     customer_id: int
+    payment_id: int
     agent_id: int | None
     biller_service_id: int
     bill_amount: Decimal
@@ -171,7 +175,7 @@ def notify_nobody(outcome: PaymentOutcome) -> None:
 def _egp(value: Decimal) -> str:
     """10000.00 -> "10,000", 1000.50 -> "1,000.50" (same style as the fraud checks)."""
     text = f"{value:,.2f}"
-    return text[:-3] if text.endswith(".00") else text
+    return text.removesuffix(".00")
 
 
 def _reason(text: str | None, fallback: str) -> str:
@@ -410,6 +414,7 @@ def _rejection(
         return reason, None
     request = PaymentCheckRequest(
         customer_id=payment.customer_id,
+        payment_id=payment.id,
         agent_id=payment.agent_id,
         biller_service_id=payment.biller_service_id,
         bill_amount=payment.bill_amount,

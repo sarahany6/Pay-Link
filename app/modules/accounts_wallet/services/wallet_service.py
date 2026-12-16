@@ -43,6 +43,9 @@ from app.modules.accounts_wallet.models import (
     Wallet,
 )
 from app.modules.accounts_wallet.services import ledger_service
+from app.modules.accounts_wallet.services.account_status_service import (
+    expire_user_blocks,
+)
 from app.modules.accounts_wallet.services.audit_service import record_audit
 from app.modules.accounts_wallet.services.exceptions import (
     AccountBlocked,
@@ -176,6 +179,15 @@ def hold_funds(
     HoldAlreadyExists (this payment already has a hold) and InsufficientFunds.
     """
     amount = _money("amount", amount)
+
+    owner_id = session.scalar(
+        select(Wallet.user_id).where(Wallet.id == wallet_id)
+    )
+    if owner_id is None:
+        raise WalletNotFound(f"wallet {wallet_id} not found")
+
+    expire_user_blocks(owner_id)
+
     wallet = lock_wallets(session, {wallet_id})[wallet_id]
 
     owner = session.get(User, wallet.user_id, populate_existing=True)

@@ -5,6 +5,9 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.modules.accounts_wallet.models.user import User
+from app.modules.accounts_wallet.services.account_status_service import (
+    expire_user_blocks,
+)
 from app.shared.auth.jwt import decode_access_token
 from app.shared.database.dependencies import get_db
 
@@ -31,6 +34,15 @@ def get_current_user(
 
     if user is None:
         raise credentials_exception
+
+    try:
+        expire_user_blocks(user.id)
+        db.refresh(user)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to verify user account status",
+        ) from exc
 
     if user.status != "Active":
         raise HTTPException(

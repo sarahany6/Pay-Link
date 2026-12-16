@@ -10,7 +10,9 @@ from datetime import datetime
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
+from app.modules.accounts_wallet.services import account_status_service
 from app.modules.support.routes import account_management_routes as routes
 from app.modules.support.routes.account_management_routes import router
 from app.modules.support.schemas.account_status import AccountStatusResponse
@@ -38,6 +40,18 @@ SENSITIVE_FIELDS = {
     "shop_name",
     "terminal_id",
 }
+
+
+@pytest.fixture(autouse=True)
+def isolate_account_status_session_factory(engine, monkeypatch):
+    """Keep the independent expiry session bound to the isolated test DB."""
+    factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(account_status_service, "SessionLocal", factory)
 
 
 def block_url(user_id):

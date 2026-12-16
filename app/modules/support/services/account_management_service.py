@@ -4,9 +4,9 @@ Only an active SupportEmployee may do this, and only for Customer and Agent
 accounts. Admin and SupportEmployee accounts are never blocked or unblocked
 through this service.
 
-The service only changes the existing users columns status, blocked_until and
-block_reason. The database check "block_fields_only_if_blocked" requires that
-an Active user has both block fields NULL, so unblocking clears all three.
+The service changes Support block fields independently from Velocity block
+fields. The database check requires an Active user to have no block data from
+either source.
 
 Checks run in this order, so the first problem found is the one reported:
 1. the actor (InvalidSupportEmployee);
@@ -25,6 +25,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.accounts_wallet.models import User
+from app.modules.accounts_wallet.services.account_status_service import (
+    expire_user_blocks,
+)
 from app.modules.support.services.exceptions import (
     AccountAlreadyBlocked,
     AccountNotBlocked,
@@ -98,8 +101,10 @@ def _check_blocked_until(
     return blocked_until
 
 
-def _lock_target(session: Session, target_user_id: int) -> User:
-    """Load and lock the target user; it must be a Customer or an Agent."""
+def _load_target(
+    session: Session, target_user_id: int, *, for_update: bool
+) -> User:
+    """Load the target user; optionally lock it for a Support state change."""
     if (
         not isinstance(target_user_id, int)
         or isinstance(target_user_id, bool)
@@ -107,11 +112,11 @@ def _lock_target(session: Session, target_user_id: int) -> User:
     ):
         raise TargetUserNotFound(f"user {target_user_id!r} not found")
 
+    statement = select(User).where(User.id == target_user_id)
+    if for_update:
+        statement = statement.with_for_update()
     target = session.scalars(
-        select(User)
-        .where(User.id == target_user_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
+        statement.execution_options(populate_existing=True)
     ).first()
     if target is None:
         raise TargetUserNotFound(f"user {target_user_id} not found")
@@ -122,6 +127,22 @@ def _lock_target(session: Session, target_user_id: int) -> User:
             "Agent accounts can be blocked or unblocked through the Support API"
         )
     return target
+
+
+def _lock_target(session: Session, target_user_id: int) -> User:
+    """Load and lock the target user; it must be a Customer or an Agent."""
+    return _load_target(session, target_user_id, for_update=True)
+
+
+def _expire_target_before_lock(
+    session: Session,
+    target_user_id: int,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Validate the target, then expire blocks before taking its row lock."""
+    _load_target(session, target_user_id, for_update=False)
+    expire_user_blocks(target_user_id, now=now)
 
 
 def block_account(
@@ -146,8 +167,21 @@ def block_account(
     reason = _clean_reason(reason)
     blocked_until = _check_blocked_until(blocked_until, now)
 
+    _expire_target_before_lock(session, target_user_id, now=now)
     target = _lock_target(session, target_user_id)
-    if target.status == BLOCKED_STATUS:
+    has_support_block = (
+        target.blocked_until is not None or target.block_reason is not None
+    )
+    has_velocity_block = (
+        target.velocity_blocked_until is not None
+        or target.velocity_block_reason is not None
+    )
+    is_legacy_blocked = (
+        target.status == BLOCKED_STATUS
+        and not has_support_block
+        and not has_velocity_block
+    )
+    if has_support_block or is_legacy_blocked:
         raise AccountAlreadyBlocked(f"user {target_user_id} is already blocked")
 
     target.status = BLOCKED_STATUS
@@ -165,19 +199,31 @@ def unblock_account(
 ) -> User:
     """Unblock a Customer or Agent account and return the updated user.
 
-    Sets status="Active" and clears blocked_until and block_reason.
+    Clears the Support fields and leaves the account Blocked while a Velocity
+    block remains active. A user with no Support block is not activated.
 
     Raises InvalidSupportEmployee, TargetUserNotFound, InvalidTargetRole and
     AccountNotBlocked.
     """
     _require_support_employee(session, actor)
 
+    _expire_target_before_lock(session, target_user_id)
     target = _lock_target(session, target_user_id)
     if target.status != BLOCKED_STATUS:
         raise AccountNotBlocked(f"user {target_user_id} is not blocked")
 
-    target.status = ACTIVE_STATUS
+    has_support_block = (
+        target.blocked_until is not None or target.block_reason is not None
+    )
+    if not has_support_block:
+        raise AccountNotBlocked(f"user {target_user_id} has no Support block")
+
     target.blocked_until = None
     target.block_reason = None
+    has_velocity_block = (
+        target.velocity_blocked_until is not None
+        or target.velocity_block_reason is not None
+    )
+    target.status = BLOCKED_STATUS if has_velocity_block else ACTIVE_STATUS
     session.flush()
     return target
