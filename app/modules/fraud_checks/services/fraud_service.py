@@ -76,4 +76,3 @@ class FraudService:
             blocked_until=customer.blocked_until,
         )
         return run_fraud_checks(rules, context)
-    

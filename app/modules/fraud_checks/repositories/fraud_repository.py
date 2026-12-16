@@ -53,4 +53,3 @@ class FraudRepository:
             statement = statement.where(Payment.id != exclude_payment_id)
         statement = statement.order_by(Payment.created_at.asc())
         return list(self._session.scalars(statement).all())
-    
