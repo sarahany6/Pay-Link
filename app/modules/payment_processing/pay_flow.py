@@ -425,7 +425,7 @@ def _rejection(
     decision = fraud_check(session, request)
     if not decision.rejected:
         return None, None
-    # FraudDecision has no rule_id yet (asked of Member 2); store it when it is there
+    # Member 2's FraudDecision carries rule_id; a check without one stores None
     return _reason(decision.reason, FRAUD_FALLBACK), getattr(decision, "rule_id", None)
 
 

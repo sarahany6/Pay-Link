@@ -1,5 +1,6 @@
 """Shared test helpers for the pay-a-bill flow tests: constants, the fake biller
-adapter and the setup functions. The fixtures that use them are in conftest.py.
+adapter, the setup functions and two helpers for the concurrency tests
+(run_together, lowest_available_balance). The fixtures are in conftest.py.
 
 FakeBiller can be set to success, refuse, timeout or pending (TopUpNet). A
 timeout is what the real adapters return after their 10-second limit:
@@ -7,13 +8,14 @@ BillerOutcome.UNKNOWN. The fake records every call and, during pay(), the
 payment's state and held amount as they are in the database at that moment.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.modules.accounts_wallet.models import Wallet
+from app.modules.accounts_wallet.models import LedgerEntry, Wallet
 from app.modules.accounts_wallet.services import get_held_for_payment, top_up
 from app.modules.biller_catalog import Biller, BillerService
 from app.modules.biller_integration import (
@@ -119,3 +121,26 @@ def add_service(
     session.add(service)
     session.flush()
     return service
+
+
+def run_together(jobs):
+    """Run every job in its own thread; return their results in job order."""
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        return [future.result(timeout=60) for future in futures]
+
+
+def lowest_available_balance(engine, wallet_id):
+    """The lowest Available balance the wallet ever had: the smallest running
+    total of its Available ledger rows, in the order they were written."""
+    with Session(engine) as s:
+        amounts = s.scalars(
+            select(LedgerEntry.amount)
+            .where(LedgerEntry.wallet_id == wallet_id, LedgerEntry.bucket == "Available")
+            .order_by(LedgerEntry.id)
+        ).all()
+    running, lowest = D("0.00"), D("0.00")
+    for amount in amounts:
+        running += amount
+        lowest = min(lowest, running)
+    return lowest
