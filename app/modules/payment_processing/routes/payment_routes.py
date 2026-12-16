@@ -158,16 +158,16 @@ def _inquire(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 
 
-def _find(
+def _read_payment(
     session_factory: Callable[[], Session],
     find: Callable[[PaymentRepository], Payment | None],
 ) -> Payment | None:
-    """One payment read in a short session (its columns stay readable after)."""
+    """One payment, read in a short session (its columns stay readable after)."""
     with session_factory() as session:
         return find(PaymentRepository(session))
 
 
-def _view(payment: Payment) -> PaymentResponse:
+def _response_of(payment: Payment) -> PaymentResponse:
     return PaymentResponse(
         reference=payment.reference,
         state=payment.state,
@@ -185,7 +185,7 @@ def _view(payment: Payment) -> PaymentResponse:
 def _pay_answer(payment: Payment, created: bool, response: Response) -> PayResponse:
     """The pay route's answer: its status code comes from the payment's state."""
     response.status_code = STATUS_OF_STATE.get(payment.state, status.HTTP_202_ACCEPTED)
-    return PayResponse(**_view(payment).model_dump(), created=created)
+    return PayResponse(**_response_of(payment).model_dump(), created=created)
 
 
 # ---- routes -------------------------------------------------------------------------------
@@ -265,7 +265,9 @@ def pay(
 
     # The key first: after paying, the biller may show a different bill, and a
     # retry must still get the first payment, not a 409.
-    first = _find(session_factory, lambda repo: repo.get_by_key(customer_id, body.idempotency_key))
+    first = _read_payment(
+        session_factory, lambda repo: repo.get_by_key(customer_id, body.idempotency_key)
+    )
     if first is not None:
         return _pay_answer(first, False, response)
 
@@ -288,7 +290,9 @@ def pay(
     except PaymentRequestInvalid as error:  # the service was switched off just now
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
 
-    payment = _find(session_factory, lambda repo: repo.get_by_reference(outcome.reference))
+    payment = _read_payment(
+        session_factory, lambda repo: repo.get_by_reference(outcome.reference)
+    )
     return _pay_answer(payment, created, response)
 
 
@@ -314,10 +318,10 @@ def get_payment(
     answer never tells that the payment exists.
     """
     caller = _caller(db, user)
-    payment = _find(session_factory, lambda repo: repo.get_by_reference(reference))
+    payment = _read_payment(session_factory, lambda repo: repo.get_by_reference(reference))
     owner = None
     if payment is not None:
         owner = payment.customer_id if caller.role == CUSTOMER else payment.agent_id
     if owner != caller.user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
-    return _view(payment)
+    return _response_of(payment)

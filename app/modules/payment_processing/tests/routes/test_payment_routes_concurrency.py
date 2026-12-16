@@ -19,17 +19,16 @@ biller call (question 4).
 """
 
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.accounts_wallet import User
-from app.modules.accounts_wallet.models import LedgerEntry, SystemAccount, Wallet
+from app.modules.accounts_wallet.models import SystemAccount, Wallet
 from app.modules.accounts_wallet.services import get_wallet_balances, top_up
 from app.modules.biller_catalog import BillerService
 from app.modules.payment_processing.routes.dependencies import (
@@ -40,7 +39,12 @@ from app.modules.payment_processing.routes.dependencies import (
     get_today,
 )
 from app.modules.payment_processing.routes.payment_routes import router
-from app.modules.payment_processing.tests.pay_flow.support import METER, FakeBiller
+from app.modules.payment_processing.tests.pay_flow.support import (
+    METER,
+    FakeBiller,
+    lowest_available_balance,
+    run_together,
+)
 from app.modules.payment_processing.tests.routes.support import (
     ALLOWED,
     TODAY,
@@ -145,27 +149,6 @@ def body(ids, key):
         "idempotency_key": key,
         "expected_total": TOTAL,
     }
-
-
-def run_together(jobs):
-    with ThreadPoolExecutor(len(jobs)) as pool:
-        futures = [pool.submit(job) for job in jobs]
-        return [future.result(timeout=60) for future in futures]
-
-
-def lowest_available_balance(engine, wallet_id):
-    """The smallest running total of the wallet's Available ledger rows."""
-    with Session(engine) as s:
-        amounts = s.scalars(
-            select(LedgerEntry.amount)
-            .where(LedgerEntry.wallet_id == wallet_id, LedgerEntry.bucket == "Available")
-            .order_by(LedgerEntry.id)
-        ).all()
-    running, lowest = D("0.00"), D("0.00")
-    for amount in amounts:
-        running += amount
-        lowest = min(lowest, running)
-    return lowest
 
 
 # ---- hard case 4 through the API --------------------------------------------------------------

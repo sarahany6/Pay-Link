@@ -8,7 +8,8 @@ which return frozen PaymentSummary copies), and the pay-a-bill flow
 (inquire_bill, pay_bill, their frozen data classes and their two errors) with
 its callback handler (handle_biller_callback, register_payment_callbacks). The
 repository, the state machine and the idempotency helper are internal building
-blocks.
+blocks. The HTTP routes (routes package, included by app/main.py) use this
+module; they are not part of its interface for other modules.
 """
 
 from app.modules.payment_processing.exceptions import (
