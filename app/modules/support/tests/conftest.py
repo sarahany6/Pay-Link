@@ -16,7 +16,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,9 @@ import app.modules.notifications
 import app.modules.payment_processing
 import app.modules.reconciliation  # noqa: F401
 from app.modules.accounts_wallet import User, VerificationLevel
+from app.modules.biller_catalog.models.biller import Biller
+from app.modules.biller_catalog.models.biller_service import BillerService
+from app.modules.payment_processing.models import Payment, PaymentStateChange
 from app.shared.database import Base
 
 # A recognisable value, so tests can prove it never appears in a response.
@@ -67,6 +70,16 @@ def session(engine):
     session.close()
     outer.rollback()
     connection.close()
+
+
+@pytest.fixture
+def fee_rule_id(session):
+    return session.execute(
+        text(
+            "INSERT INTO fee_rules (name, fee_type, fixed_amount) "
+            "VALUES ('Fixed 2.50', 'Fixed', 2.50) RETURNING id"
+        )
+    ).scalar_one()
 
 
 @pytest.fixture
@@ -174,3 +187,73 @@ def blocked_agent(make_user):
         blocked_until=datetime.now(UTC) + timedelta(days=30),
         block_reason="Previous block",
     )
+
+
+@pytest.fixture
+def payment_with_history(session, customer, request):
+    fee_rule_id_value = request.getfixturevalue("fee_rule_id")
+    biller = Biller(
+        name="Support Search Test Biller",
+        integration_key="support-search-test",
+    )
+    session.add(biller)
+    session.flush()
+
+    service = BillerService(
+        biller_id=biller.id,
+        fee_rule_id=fee_rule_id_value,
+        name="Support Search Test Service",
+        min_amount=Decimal("1.00"),
+        max_amount=Decimal("10000.00"),
+        required_fields=[],
+    )
+    session.add(service)
+    session.flush()
+
+    created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    payment = Payment(
+        reference="PAY-SUPPORT-HISTORY-001",
+        idempotency_key="support-history-test-key",
+        customer_id=customer.id,
+        biller_service_id=service.id,
+        customer_inputs={"account_number": "private-input"},
+        bill_amount=Decimal("100.00"),
+        fee=Decimal("2.50"),
+        state="Completed",
+        status_reason="Payment completed",
+        biller_reference="BILLER-REF-001",
+        created_at=created_at,
+    )
+    session.add(payment)
+    session.flush()
+
+    session.add_all(
+        [
+            PaymentStateChange(
+                payment_id=payment.id,
+                from_state="FundsHeld",
+                to_state="Completed",
+                changed_at=created_at + timedelta(minutes=2),
+                trigger_source="biller_callback",
+                reason="Payment confirmed",
+            ),
+            PaymentStateChange(
+                payment_id=payment.id,
+                from_state=None,
+                to_state="Initiated",
+                changed_at=created_at,
+                trigger_source="customer_request",
+                reason=None,
+            ),
+            PaymentStateChange(
+                payment_id=payment.id,
+                from_state="Initiated",
+                to_state="FundsHeld",
+                changed_at=created_at + timedelta(minutes=1),
+                trigger_source="payment_flow",
+                reason=None,
+            ),
+        ]
+    )
+    session.flush()
+    return payment

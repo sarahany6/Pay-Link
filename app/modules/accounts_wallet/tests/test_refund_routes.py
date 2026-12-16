@@ -3,15 +3,22 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
-from app.modules.accounts_wallet.models import LedgerEntry
+from app.modules.accounts_wallet.models import LedgerEntry, Refund
 from app.modules.accounts_wallet.models.user import User
 from app.modules.accounts_wallet.routes.refund_routes import router
 from app.shared.auth.dependencies import get_current_user
 from app.shared.database.dependencies import get_db
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+
+@pytest.fixture
+def payment(session, customer, make_payment_fn):
+    payment = make_payment_fn(session, customer.id, 1)
+    payment.state = "Completed"
+    session.flush()
+    return payment
 
 
 @pytest.fixture
@@ -115,6 +122,78 @@ def test_customer_can_request_refund(
     assert data["amount"] == "50.00"
     assert data["status"] == "Requested"
     assert data["reason"] == "Customer requested a refund"
+
+
+def test_customer_can_refund_the_full_bill_amount_not_the_fee(
+    app, session, customer, wallet, payment
+):
+    client = make_client(app, session, customer)
+
+    response = create_refund(client, payment.id, "100.00")
+
+    assert response.status_code == 201
+    data = response.json()
+    assert data["amount"] == "100.00"
+
+    refund = session.get(Refund, data["id"])
+    assert refund is not None
+    assert refund.amount == payment.bill_amount
+    assert session.scalars(select(Refund)).all() == [refund]
+    assert session.scalars(select(LedgerEntry)).all() == []
+
+
+def test_request_for_a_nonexistent_payment_is_rejected_without_writes(
+    app, session, customer, wallet, payment
+):
+    client = make_client(app, session, customer)
+
+    response = create_refund(client, 999999, "1.00")
+
+    assert response.status_code == 422
+    assert session.scalars(select(Refund)).all() == []
+    assert session.scalars(select(LedgerEntry)).all() == []
+
+
+def test_customer_cannot_request_a_refund_for_another_customers_payment(
+    app, session, customer, wallet, other_wallet, make_payment_fn
+):
+    other_payment = make_payment_fn(session, other_wallet.user_id, 2)
+    other_payment.state = "Completed"
+    session.flush()
+    client = make_client(app, session, customer)
+
+    response = create_refund(client, other_payment.id, "1.00")
+
+    assert response.status_code == 422
+    assert session.scalars(select(Refund)).all() == []
+    assert session.scalars(select(LedgerEntry)).all() == []
+
+
+@pytest.mark.parametrize("state", ["Initiated", "Failed", "Refunded"])
+def test_customer_cannot_refund_a_payment_that_is_not_completed(
+    app, session, customer, wallet, payment, state
+):
+    payment.state = state
+    session.flush()
+    client = make_client(app, session, customer)
+
+    response = create_refund(client, payment.id, "1.00")
+
+    assert response.status_code == 422
+    assert session.scalars(select(Refund)).all() == []
+    assert session.scalars(select(LedgerEntry)).all() == []
+
+
+def test_refund_cannot_exceed_bill_amount_even_if_below_bill_plus_fee(
+    app, session, customer, wallet, payment
+):
+    client = make_client(app, session, customer)
+
+    response = create_refund(client, payment.id, "100.01")
+
+    assert response.status_code == 422
+    assert session.scalars(select(Refund)).all() == []
+    assert session.scalars(select(LedgerEntry)).all() == []
 
 
 def test_agent_cannot_request_refund(

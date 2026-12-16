@@ -5,8 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text, update
+from sqlalchemy.orm import sessionmaker
 
 from app.modules.accounts_wallet.models import User
+from app.modules.accounts_wallet.services import account_status_service
+from app.modules.support.services import account_management_service
 from app.modules.support.services.account_management_service import (
     block_account,
     unblock_account,
@@ -23,6 +26,18 @@ from app.modules.support.services.exceptions import (
 
 PAST = datetime(2000, 1, 1, tzinfo=UTC)
 NAIVE_FUTURE = datetime(2999, 1, 1)  # no timezone
+
+
+@pytest.fixture(autouse=True)
+def isolate_account_status_session_factory(engine, monkeypatch):
+    """Keep the independent expiry session bound to the isolated test DB."""
+    factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(account_status_service, "SessionLocal", factory)
 
 
 def do_block(session, actor, target_user_id, block_until, **overrides):
@@ -103,6 +118,23 @@ def test_block_only_changes_the_target(
     assert state(support) == ("Active", None, None)
 
 
+def test_block_can_be_added_while_velocity_block_is_active(
+    session, support, customer, block_until
+):
+    velocity_until = block_until + timedelta(days=1)
+    customer.status = "Blocked"
+    customer.velocity_blocked_until = velocity_until
+    customer.velocity_block_reason = "Velocity threshold"
+    session.flush()
+
+    do_block(session, support, customer.id, block_until)
+    session.flush()
+
+    assert state(customer) == ("Blocked", block_until, "Suspicious activity")
+    assert customer.velocity_blocked_until == velocity_until
+    assert customer.velocity_block_reason == "Velocity threshold"
+
+
 # ------------------------------------------------------------- unblock: success
 @pytest.mark.parametrize("target_fixture", ["blocked_customer", "blocked_agent"])
 def test_unblock_clears_status_and_block_fields(
@@ -121,6 +153,82 @@ def test_unblock_flushes_to_the_database(session, support, blocked_customer):
 
     row = db_row(session, blocked_customer.id)
     assert (row.status, row.blocked_until, row.block_reason) == ("Active", None, None)
+
+
+def test_unblock_preserves_active_velocity_block(
+    session, support, customer, block_until
+):
+    velocity_until = block_until + timedelta(days=1)
+    customer.status = "Blocked"
+    customer.blocked_until = block_until
+    customer.block_reason = "Support review"
+    customer.velocity_blocked_until = velocity_until
+    customer.velocity_block_reason = "Velocity threshold"
+    session.flush()
+
+    do_unblock(session, support, customer.id)
+    session.flush()
+
+    assert state(customer) == ("Blocked", None, None)
+    assert customer.velocity_blocked_until == velocity_until
+    assert customer.velocity_block_reason == "Velocity threshold"
+
+
+def test_unblock_expires_velocity_source_before_clearing_support(
+    session, support, customer, block_until, monkeypatch
+):
+    customer.status = "Blocked"
+    customer.blocked_until = block_until
+    customer.block_reason = "Support review"
+    customer.velocity_blocked_until = PAST
+    customer.velocity_block_reason = "Expired velocity threshold"
+    session.flush()
+
+    def expire_velocity_source(user_id, *, now=None):
+        assert user_id == customer.id
+        assert now is None
+        customer.velocity_blocked_until = None
+        customer.velocity_block_reason = None
+        return True
+
+    monkeypatch.setattr(
+        account_management_service, "expire_user_blocks", expire_velocity_source
+    )
+
+    do_unblock(session, support, customer.id)
+    session.flush()
+
+    assert state(customer) == ("Active", None, None)
+    assert customer.velocity_blocked_until is None
+    assert customer.velocity_block_reason is None
+
+
+def test_unblock_legacy_blocked_user_does_not_activate_it(
+    session, support, make_user
+):
+    legacy = make_user("Customer", status="Blocked")
+
+    with pytest.raises(AccountNotBlocked):
+        do_unblock(session, support, legacy.id)
+
+    assert legacy.status == "Blocked"
+    assert legacy.blocked_until is None
+    assert legacy.block_reason is None
+    assert legacy.velocity_blocked_until is None
+    assert legacy.velocity_block_reason is None
+
+
+def test_block_legacy_blocked_user_is_still_rejected(
+    session, support, make_user, block_until
+):
+    legacy = make_user("Customer", status="Blocked")
+
+    with pytest.raises(AccountAlreadyBlocked):
+        do_block(session, support, legacy.id, block_until)
+
+    assert legacy.status == "Blocked"
+    assert legacy.blocked_until is None
+    assert legacy.block_reason is None
 
 
 def test_block_unblock_block_again(session, support, agent, block_until):

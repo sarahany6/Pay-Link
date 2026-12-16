@@ -6,9 +6,6 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
-
 from app.modules.accounts_wallet import (
     AuditRecord,
     LedgerEntry,
@@ -39,8 +36,26 @@ from app.modules.accounts_wallet.services.exceptions import (
 )
 from app.shared.auth.password import hash_password
 from app.shared.database import Base
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
 
 D = Decimal
+
+
+@pytest.fixture
+def payment(session, customer, make_payment_fn):
+    payment = make_payment_fn(session, customer.id, 1)
+    payment.state = "Completed"
+    session.flush()
+    return payment
+
+
+@pytest.fixture
+def payment2(session, customer, make_payment_fn):
+    payment = make_payment_fn(session, customer.id, 2)
+    payment.state = "Completed"
+    session.flush()
+    return payment
 
 
 def count(session, model, **filters):
@@ -109,6 +124,78 @@ def test_request_creates_a_requested_refund(session, wallet, customer, payment):
     assert refund.credit_ledger_entry_id is None
 
 
+def test_request_rejects_a_nonexistent_payment(session, wallet, customer):
+    with pytest.raises(InvalidRefund, match="not found"):
+        request_refund(
+            session,
+            payment_id=999_999_999,
+            customer_id=customer.id,
+            amount=D("1.00"),
+            reason="biller never delivered",
+        )
+
+    assert count(session, Refund) == 0
+    assert count(session, LedgerEntry) == 0
+
+
+def test_request_rejects_a_payment_owned_by_another_customer(
+    session, wallet, customer, other_wallet, make_payment_fn
+):
+    other_payment = make_payment_fn(session, other_wallet.user_id, 2)
+    other_payment.state = "Completed"
+    session.flush()
+
+    with pytest.raises(InvalidRefund, match="does not belong"):
+        request(
+            session,
+            customer,
+            other_payment,
+            amount="1.00",
+        )
+
+    assert count(session, Refund) == 0
+    assert count(session, LedgerEntry) == 0
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["Initiated", "FundsHeld", "SentToBiller", "Failed", "Unknown", "Rejected", "Refunded"],
+)
+def test_request_requires_a_completed_payment(
+    session, wallet, customer, payment, state
+):
+    payment.state = state
+    session.flush()
+
+    with pytest.raises(InvalidRefund, match="not completed"):
+        request(session, customer, payment, amount="1.00")
+
+    assert count(session, Refund) == 0
+    assert count(session, LedgerEntry) == 0
+
+
+def test_refund_amount_cannot_include_the_payment_fee(
+    session, wallet, customer, payment
+):
+    assert payment.bill_amount == D("100.00")
+    assert payment.fee == D("2.50")
+
+    with pytest.raises(InvalidRefund, match="remaining refundable bill amount"):
+        request(session, customer, payment, amount="100.01")
+
+    assert count(session, Refund) == 0
+    assert count(session, LedgerEntry) == 0
+
+
+def test_partial_refund_is_allowed(session, wallet, customer, payment):
+    refund = request(session, customer, payment, amount="37.50")
+
+    assert refund.amount == D("37.50")
+    assert refund.status == "Requested"
+    assert count(session, Refund) == 1
+    assert count(session, LedgerEntry) == 0
+
+
 def test_request_moves_no_money(session, wallet, customer, payment):
     request(session, customer, payment)
     assert count(session, LedgerEntry) == 0
@@ -167,7 +254,9 @@ def test_request_must_come_from_a_customer_with_a_wallet(
         )
 
 
-def test_customer_without_a_wallet_is_reported(session, basic_level, payment):
+def test_customer_without_a_wallet_is_reported(
+    session, basic_level, make_payment_fn
+):
     user = User(
         password_hash=hash_password("TestPassword123!"),
         role="Customer",
@@ -177,6 +266,9 @@ def test_customer_without_a_wallet_is_reported(session, basic_level, payment):
         verification_level_id=basic_level.id,
     )
     session.add(user)
+    session.flush()
+    payment = make_payment_fn(session, user.id, 2)
+    payment.state = "Completed"
     session.flush()
     with pytest.raises(WalletNotFound):
         request_refund(
@@ -215,6 +307,51 @@ def test_a_rejected_refund_allows_a_new_request(
     again = request(session, customer, payment)
     assert again.id != requested.id
     assert again.status == "Requested"
+
+
+def test_rejected_refund_does_not_reduce_the_refundable_bill_amount(
+    session, requested, support, customer, payment
+):
+    reject_refund(
+        session,
+        refund_id=requested.id,
+        decided_by_user_id=support.id,
+        decision_reason="not eligible",
+    )
+
+    replacement = request(session, customer, payment, amount="100.00")
+
+    assert replacement.status == "Requested"
+    assert count(session, Refund) == 2
+    assert count(session, LedgerEntry) == 0
+
+
+def test_approved_refund_counts_after_credit_and_allows_only_the_remainder(
+    session, wallet, requested, support, customer, payment
+):
+    requested.amount = D("60.00")
+    session.flush()
+    approved_refund = approve(session, requested, support)
+    credit(session, approved_refund)
+
+    with pytest.raises(InvalidRefund, match="remaining refundable bill amount"):
+        request(session, customer, payment, amount="41.00")
+
+    assert count(session, Refund) == 1
+    assert count(session, LedgerEntry, entry_type="RefundCredit") == 1
+
+    remainder = request(session, customer, payment, amount="40.00")
+    assert remainder.status == "Requested"
+    assert count(session, Refund) == 2
+
+
+def test_approved_uncredited_refund_still_blocks_a_duplicate_request(
+    session, approved, customer, payment
+):
+    with pytest.raises(DuplicateRefundRequest):
+        request(session, customer, payment, amount="1.00")
+
+    assert count(session, Refund) == 1
 
 
 def test_the_same_customer_can_request_refunds_for_different_payments(
@@ -499,6 +636,8 @@ def committed(engine, make_payment_fn):
         wallet = Wallet(user_id=customer.id)
         s.add(wallet)
         payment = make_payment_fn(s, customer.id, 1)
+        payment.state = "Completed"
+        s.flush()
         refund = request_refund(
             s,
             payment_id=payment.id,
@@ -508,6 +647,35 @@ def committed(engine, make_payment_fn):
         )
         s.commit()
         ids = {"refund": refund.id, "support": support.id, "wallet": wallet.id}
+    yield ids
+    reset(engine)
+
+
+@pytest.fixture
+def committed_completed_payment(engine, make_payment_fn):
+    reset(engine)
+    with Session(engine) as s:
+        level = VerificationLevel(name="Basic", daily_limit=D("5000.00"))
+        s.add(level)
+        s.flush()
+        customer = User(
+            password_hash=hash_password("TestPassword123!"),
+            role="Customer",
+            full_name="Concurrent Request Customer",
+            phone_number="01000000011",
+            email="concurrent-request@example.com",
+            verification_level_id=level.id,
+        )
+        s.add(customer)
+        s.flush()
+        wallet = Wallet(user_id=customer.id)
+        s.add(wallet)
+        s.flush()
+        payment = make_payment_fn(s, customer.id, 1)
+        payment.state = "Completed"
+        s.flush()
+        ids = {"customer": customer.id, "payment": payment.id}
+        s.commit()
     yield ids
     reset(engine)
 
@@ -565,3 +733,34 @@ def test_concurrent_approve_and_reject_decide_once(engine, committed):
         assert get_refund(s, refund_id).status in ("Approved", "Rejected")
         decisions = count(s, AuditRecord)
         assert decisions == 1
+
+
+def test_concurrent_requests_cannot_exceed_the_payment_bill(
+    engine, committed_completed_payment
+):
+    customer_id = committed_completed_payment["customer"]
+    payment_id = committed_completed_payment["payment"]
+
+    def job(s):
+        return request_refund(
+            s,
+            payment_id=payment_id,
+            customer_id=customer_id,
+            amount=D("100.00"),
+            reason="concurrent full refund",
+        )
+
+    results = run_parallel(engine, [job, job])
+    kinds = sorted(
+        type(result).__name__ if kind == "error" else "ok"
+        for kind, result in results
+    )
+    assert kinds == ["DuplicateRefundRequest", "ok"]
+
+    with Session(engine) as s:
+        refund_rows = s.scalars(
+            select(Refund).where(Refund.payment_id == payment_id)
+        ).all()
+        assert len(refund_rows) == 1
+        assert refund_rows[0].amount == D("100.00")
+        assert count(s, LedgerEntry) == 0

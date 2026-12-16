@@ -3,12 +3,11 @@ concurrency (the concurrency tests use real committed data on the test DB)."""
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.orm import Session
-
 from app.config import seed_data
 from app.modules.accounts_wallet import (
     AuditRecord,
@@ -19,6 +18,7 @@ from app.modules.accounts_wallet import (
     Wallet,
 )
 from app.modules.accounts_wallet.services import (
+    account_status_service,
     create_entry,
     get_balances,
     get_wallet,
@@ -44,8 +44,11 @@ from app.modules.accounts_wallet.services.exceptions import (
     WalletModuleError,
     WalletNotFound,
 )
+from app.modules.payment_processing.models.payment import Payment
 from app.shared.auth.password import hash_password
 from app.shared.database import Base
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.orm import Session, sessionmaker
 
 D = Decimal
 
@@ -69,6 +72,115 @@ def fund(session, wallet, amount="200.00"):
         amount=D(amount),
         wallet_id=wallet.id,
         top_up_method="SimulatedCard",
+    )
+
+
+@pytest.fixture
+def test_session_factory(engine, monkeypatch):
+    """Create independent sessions on the isolated test database."""
+    factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(account_status_service, "SessionLocal", factory)
+    return factory
+
+
+@pytest.fixture(autouse=True)
+def isolate_expiration_factory(request):
+    """Never let hold tests use the application SessionLocal factory."""
+    if {"session", "committed", "engine"} & set(request.fixturenames):
+        request.getfixturevalue("test_session_factory")
+
+
+@pytest.fixture
+def lazy_expiration_case(test_session_factory, make_payment_fn):
+    token = uuid4().hex
+    payment_number = int(token[:8], 16)
+
+    with test_session_factory() as session:
+        level = VerificationLevel(name=f"Basic-{token[:8]}", daily_limit=D("5000.00"))
+        user = User(
+            role="Customer",
+            full_name="Lazy expiration customer",
+            phone_number=f"01{int(token[:8], 16) % 1_000_000_000:09d}",
+            email=f"{token}@example.com",
+            password_hash="test-password-hash",
+            verification_level=level,
+        )
+        session.add(user)
+        session.flush()
+        level_id = level.id
+        wallet = Wallet(user_id=user.id)
+        session.add(wallet)
+        session.flush()
+        payment = make_payment_fn(session, user.id, payment_number)
+        fund(session, wallet)
+        session.commit()
+        user_id, wallet_id, payment_id = user.id, wallet.id, payment.id
+
+    def set_block_state(
+        *,
+        status="Active",
+        blocked_until=None,
+        block_reason=None,
+        velocity_blocked_until=None,
+        velocity_block_reason=None,
+    ):
+        with test_session_factory() as session:
+            owner = session.get(User, user_id)
+            owner.status = status
+            owner.blocked_until = blocked_until
+            owner.block_reason = block_reason
+            owner.velocity_blocked_until = velocity_blocked_until
+            owner.velocity_block_reason = velocity_block_reason
+            session.commit()
+
+    case = {
+        "user_id": user_id,
+        "wallet_id": wallet_id,
+        "payment_id": payment_id,
+        "set_block_state": set_block_state,
+    }
+    yield case
+
+    with test_session_factory() as session:
+        ledger_audit_ids = list(
+            session.scalars(
+                select(LedgerEntry.audit_record_id).where(
+                    LedgerEntry.wallet_id == wallet_id
+                )
+            ).all()
+        )
+        session.execute(
+            delete(LedgerEntry).where(LedgerEntry.wallet_id == wallet_id)
+        )
+        if ledger_audit_ids:
+            session.execute(
+                delete(AuditRecord).where(AuditRecord.id.in_(ledger_audit_ids))
+            )
+        session.execute(
+            delete(AuditRecord).where(AuditRecord.payment_id == payment_id)
+        )
+        session.execute(delete(Payment).where(Payment.id == payment_id))
+        session.execute(delete(Wallet).where(Wallet.id == wallet_id))
+        session.execute(delete(User).where(User.id == user_id))
+        session.execute(
+            delete(VerificationLevel).where(VerificationLevel.id == level_id)
+        )
+        session.commit()
+
+
+def hold_lazy_case(session, case):
+    return hold_funds(
+        session,
+        wallet_id=case["wallet_id"],
+        payment_id=case["payment_id"],
+        amount=D("50.00"),
+        who="system:test",
+        why="lazy expiration test",
     )
 
 
@@ -248,6 +360,163 @@ def test_hold_is_rejected_for_a_blocked_user(session, funded, customer, payment)
     with pytest.raises(AccountBlocked):
         hold(session, funded, payment)
     assert get_balances(session, funded.id).held == D("0.00")
+
+
+def test_expired_support_block_allows_hold_and_survives_business_rollback(
+    test_session_factory, lazy_expiration_case
+):
+    now = datetime.now(UTC)
+    lazy_expiration_case["set_block_state"](
+        status="Blocked",
+        blocked_until=now - timedelta(seconds=1),
+        block_reason="Expired Support block",
+    )
+    session = test_session_factory()
+    stale_owner = session.get(User, lazy_expiration_case["user_id"])
+    assert stale_owner.status == "Blocked"
+
+    result = hold_lazy_case(session, lazy_expiration_case)
+
+    assert result.held_entry.amount == D("50.00")
+    assert stale_owner.status == "Active"
+    session.rollback()
+    session.close()
+
+    with test_session_factory() as verification:
+        owner = verification.get(User, lazy_expiration_case["user_id"])
+        assert owner.status == "Active"
+        assert owner.blocked_until is None
+        assert owner.block_reason is None
+        assert list(
+            verification.scalars(
+                select(LedgerEntry).where(
+                    LedgerEntry.wallet_id == lazy_expiration_case["wallet_id"],
+                    LedgerEntry.entry_type == "Hold",
+                )
+            ).all()
+        ) == []
+
+
+def test_expired_velocity_block_allows_hold(
+    test_session_factory, lazy_expiration_case
+):
+    now = datetime.now(UTC)
+    lazy_expiration_case["set_block_state"](
+        status="Blocked",
+        velocity_blocked_until=now - timedelta(seconds=1),
+        velocity_block_reason="Expired Velocity block",
+    )
+
+    with test_session_factory() as session:
+        result = hold_lazy_case(session, lazy_expiration_case)
+        assert result.held_entry.amount == D("50.00")
+        session.rollback()
+
+
+@pytest.mark.parametrize("source", ["support", "velocity"])
+def test_active_block_source_still_rejects_hold(
+    test_session_factory, lazy_expiration_case, source
+):
+    now = datetime.now(UTC)
+    if source == "support":
+        lazy_expiration_case["set_block_state"](
+            status="Blocked",
+            blocked_until=now + timedelta(minutes=5),
+            block_reason="Active Support block",
+        )
+    else:
+        lazy_expiration_case["set_block_state"](
+            status="Blocked",
+            velocity_blocked_until=now + timedelta(minutes=5),
+            velocity_block_reason="Active Velocity block",
+        )
+
+    with test_session_factory() as session, pytest.raises(AccountBlocked):
+        hold_lazy_case(session, lazy_expiration_case)
+
+
+def test_expired_source_with_another_active_source_still_rejects_hold(
+    test_session_factory, lazy_expiration_case
+):
+    now = datetime.now(UTC)
+    lazy_expiration_case["set_block_state"](
+        status="Blocked",
+        blocked_until=now - timedelta(seconds=1),
+        block_reason="Expired Support block",
+        velocity_blocked_until=now + timedelta(minutes=5),
+        velocity_block_reason="Active Velocity block",
+    )
+
+    with test_session_factory() as session, pytest.raises(AccountBlocked):
+        hold_lazy_case(session, lazy_expiration_case)
+
+
+def test_legacy_blocked_user_still_rejects_hold(
+    test_session_factory, lazy_expiration_case
+):
+    lazy_expiration_case["set_block_state"](status="Blocked")
+
+    with test_session_factory() as session, pytest.raises(AccountBlocked):
+        hold_lazy_case(session, lazy_expiration_case)
+
+
+def test_skip_expiration_still_rejects_blocked_owner(
+    test_session_factory, lazy_expiration_case, monkeypatch
+):
+    lazy_expiration_case["set_block_state"](status="Blocked")
+
+    def fail_expiration(user_id):
+        raise AssertionError("expiration must be skipped")
+
+    monkeypatch.setattr(wallet_service, "expire_user_blocks", fail_expiration)
+
+    with test_session_factory() as session:
+        with pytest.raises(AccountBlocked):
+            hold_funds(
+                session,
+                wallet_id=lazy_expiration_case["wallet_id"],
+                payment_id=lazy_expiration_case["payment_id"],
+                amount=D("50.00"),
+                who="system:test",
+                why="skip expiration test",
+                expire_blocks=False,
+            )
+
+
+def test_active_user_can_still_hold_normally(
+    test_session_factory, lazy_expiration_case
+):
+    with test_session_factory() as session:
+        result = hold_lazy_case(session, lazy_expiration_case)
+        assert result.held_entry.amount == D("50.00")
+        assert get_balances(session, lazy_expiration_case["wallet_id"]).held == D(
+            "50.00"
+        )
+        session.rollback()
+
+
+def test_expiration_failure_prevents_wallet_lock_and_hold(
+    test_session_factory, lazy_expiration_case, monkeypatch
+):
+    lock_calls = []
+
+    def fail_expiration(user_id):
+        assert user_id == lazy_expiration_case["user_id"]
+        raise RuntimeError("expiration unavailable")
+
+    def track_wallet_lock(*args, **kwargs):
+        lock_calls.append((args, kwargs))
+        raise AssertionError("wallet must not be locked after expiration fails")
+
+    monkeypatch.setattr(wallet_service, "expire_user_blocks", fail_expiration)
+    monkeypatch.setattr(wallet_service, "lock_wallets", track_wallet_lock)
+
+    with test_session_factory() as session, pytest.raises(
+        RuntimeError, match="expiration unavailable"
+    ):
+        hold_lazy_case(session, lazy_expiration_case)
+
+    assert lock_calls == []
 
 
 def test_a_second_hold_for_the_same_payment_is_rejected(session, funded, payment):

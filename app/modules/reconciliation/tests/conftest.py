@@ -283,6 +283,7 @@ def make_payment(session, world):
                 amount=D(bill_amount) + FEE,
                 who=SETUP,
                 why="test setup",
+                expire_blocks=False,
             )
         if state in AFTER_SEND:
             transition(session, ref.id, "SentToBiller", trigger_source=SETUP)
