@@ -1,6 +1,8 @@
-"""Read functions the Biller Catalog offers to other modules.
+"""Read functions the Biller Catalog offers to other modules and its routes.
 
-Other modules must not import the catalog's models, so they ask here.
+Other modules must not import the catalog's models, so they ask here. Every
+result is a frozen copy of column values, never a model object, so a caller
+cannot change the catalog through it.
 """
 
 from dataclasses import dataclass
@@ -81,3 +83,84 @@ def get_service_for_payment(
         required_fields=tuple(row.required_fields),
         fee_rule_id=row.fee_rule_id,
     )
+
+
+@dataclass(frozen=True)
+class BillerSummary:
+    """One biller as the catalog routes and Reconciliation need it."""
+
+    id: int
+    name: str
+    is_active: bool
+
+
+@dataclass(frozen=True)
+class CatalogService:
+    """One active service as the catalog routes show it."""
+
+    id: int
+    biller_id: int
+    name: str
+    min_amount: Decimal
+    max_amount: Decimal
+    required_fields: tuple[str, ...]
+
+
+def _summaries(session: Session, *conditions) -> list[BillerSummary]:
+    rows = session.execute(
+        select(Biller.id, Biller.name, Biller.is_active)
+        .where(*conditions)
+        .order_by(Biller.name)
+    )
+    return [BillerSummary(id=row.id, name=row.name, is_active=row.is_active) for row in rows]
+
+
+def get_biller(session: Session, biller_id: int) -> BillerSummary | None:
+    """The biller, active or not; None for an unknown id.
+
+    Inactive billers are returned too: a settlement file can arrive after a
+    biller was switched off, so the caller decides what is_active means.
+    """
+    found = _summaries(session, Biller.id == biller_id)
+    return found[0] if found else None
+
+
+def list_active_billers(session: Session) -> list[BillerSummary]:
+    """The active billers, sorted by name."""
+    return _summaries(session, Biller.is_active.is_(True))
+
+
+def list_active_services(session: Session, biller_id: int) -> list[CatalogService]:
+    """The active services of an active biller, sorted by name.
+
+    [] for an unknown or inactive biller: a switched-off biller offers nothing,
+    the same rule ServiceForPayment.is_active applies.
+    """
+    rows = session.execute(
+        select(
+            BillerService.id,
+            BillerService.biller_id,
+            BillerService.name,
+            BillerService.min_amount,
+            BillerService.max_amount,
+            BillerService.required_fields,
+        )
+        .join(Biller, Biller.id == BillerService.biller_id)
+        .where(
+            BillerService.biller_id == biller_id,
+            BillerService.is_active.is_(True),
+            Biller.is_active.is_(True),
+        )
+        .order_by(BillerService.name)
+    )
+    return [
+        CatalogService(
+            id=row.id,
+            biller_id=row.biller_id,
+            name=row.name,
+            min_amount=row.min_amount,
+            max_amount=row.max_amount,
+            required_fields=tuple(row.required_fields),
+        )
+        for row in rows
+    ]
