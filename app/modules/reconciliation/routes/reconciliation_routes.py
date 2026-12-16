@@ -9,6 +9,7 @@ problem) or bad query, 409 file name already sent by the biller, 404 unknown
 biller / file / report not made yet, 401 no token, 403 not an Admin.
 """
 
+from collections.abc import Callable
 from datetime import UTC, date
 from typing import Annotated
 
@@ -16,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.modules.biller_catalog import get_biller
+from app.modules.payment_processing import PaymentOutcome, notify_safely
 from app.modules.reconciliation.exceptions import (
     InvalidSettlementFile,
     SettlementFileAlreadyImported,
@@ -28,7 +30,11 @@ from app.modules.reconciliation.queries import (
     get_settlement_file,
 )
 from app.modules.reconciliation.reconciliation_service import reconcile
-from app.modules.reconciliation.routes.dependencies import get_today, read_csv_body
+from app.modules.reconciliation.routes.dependencies import (
+    get_on_outcome,
+    get_today,
+    read_csv_body,
+)
 from app.modules.reconciliation.schemas.reconciliation import (
     DifferenceResponse,
     ReportResponse,
@@ -48,6 +54,7 @@ DBSession = Annotated[Session, Depends(get_db)]
 AdminCaller = Annotated[object, Depends(require_role(ADMIN_ROLE))]
 CsvBody = Annotated[str, Depends(read_csv_body)]
 Today = Annotated[date, Depends(get_today)]
+OnOutcome = Annotated[Callable[[PaymentOutcome], None], Depends(get_on_outcome)]
 BillerId = Annotated[int, Path(gt=0, description="The biller that sent the file.")]
 FileId = Annotated[int, Path(gt=0, description="The settlement file's id.")]
 
@@ -151,18 +158,23 @@ def upload_settlement_file(
     responses={**ACCESS, 404: {"description": "No such settlement file."}},
 )
 def reconcile_settlement_file(
-    file_id: FileId, db: DBSession, admin: AdminCaller, today: Today
+    file_id: FileId, db: DBSession, admin: AdminCaller, today: Today, on_outcome: OnOutcome
 ) -> ReportResponse:
     """Compare the file with PayLink's payments and resolve its Unknown payments.
 
     A file already reconciled returns its first report; nothing is written again.
+    The customers of the payments it completed or failed are notified after
+    the commit.
     """
+    resolved: list[PaymentOutcome] = []
     try:
-        report = reconcile(db, file_id, run_date=today)
+        report = reconcile(db, file_id, run_date=today, resolved=resolved)
     except SettlementFileNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND) from error
     response = _report_response(db, report)
     db.commit()
+    for outcome in resolved:
+        notify_safely(on_outcome, outcome)
     return response
 
 

@@ -6,14 +6,16 @@ How these values are used:
   database (verification_levels, fee_rules, fraud_rules) so an admin can edit
   them without a redeploy (FR-24). The values here are the defaults used to
   seed those tables, and the fallback for the commission rate.
-- Biller timeout, re-query schedule and notification attempts are runtime
-  settings that have no table; the code reads them from here.
+- Biller timeout, re-query schedule, scheduler timings and notification
+  attempts are runtime settings that have no table; the code reads them from
+  here.
 
 All money values are Decimal, never float. Percentages use the ERD convention
 (1.50 means 1.5%).
 """
 
 from dataclasses import dataclass
+from datetime import time
 from decimal import Decimal
 
 
@@ -49,6 +51,15 @@ class BusinessRules:
     # A payment in Unknown is re-queried this many minutes after it became
     # Unknown (1st, 2nd and 3rd re-query), then waits for reconciliation.
     requery_delays_minutes: tuple[int, ...] = (1, 5, 15)
+    # A payment still in SentToBiller this long after the biller timeout is
+    # moved to Unknown by the scheduler (the process may have died mid-flow).
+    stale_sent_margin_seconds: int = 30
+
+    # The in-process scheduler (app/scheduler.py): how often it runs the stale
+    # sweep and the due re-queries, and when (Cairo time) it starts the
+    # nightly reconciliation of the day before.
+    scheduler_interval_seconds: int = 30
+    nightly_reconciliation_time: time = time(2, 0)
 
     # Failed SMS / email / push: total attempts, then Undelivered.
     # The ERD caps notifications.attempts at 3.

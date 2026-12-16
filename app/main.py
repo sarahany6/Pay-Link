@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
@@ -6,6 +8,7 @@ from app.modules.accounts_wallet.routes.refund_routes import router as refund_ro
 from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
 from app.modules.biller_catalog.routes.catalog_routes import router as catalog_router
+from app.modules.biller_integration import get_adapter
 from app.modules.biller_integration.callbacks import router as biller_callback_router
 from app.modules.payment_processing import register_payment_callbacks
 from app.modules.payment_processing.routes.dependencies import get_on_outcome
@@ -19,12 +22,34 @@ from app.modules.support.routes.account_management_routes import (
 from app.modules.support.routes.payment_support_routes import (
     router as support_payment_router,
 )
+from app.scheduler import Scheduler, run_forever, scheduler_enabled
 from app.shared.database import SessionLocal
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the re-query scheduler with the app and stop it at shutdown.
+
+    PAYLINK_SCHEDULER_ENABLED=0 leaves it off (the tests do that, conftest.py).
+    """
+    task = None
+    if scheduler_enabled():
+        scheduler = Scheduler(
+            SessionLocal, adapter_factory=get_adapter, on_outcome=get_on_outcome()
+        )
+        task = asyncio.create_task(run_forever(scheduler))
+    yield
+    if task is not None:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
 
 app = FastAPI(
     title="Pay-Link API",
     description="Digital Wallet and Bill Payment Platform",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 
