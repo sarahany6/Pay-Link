@@ -9,13 +9,15 @@ dependency override:
   get_current_user    the chosen caller (no caller: the real authentication
                       runs, so no token -> 401); require_role itself is real
   get_today           a fixed run date
+  get_on_outcome      records every notification in `route_outcomes`, so no
+                      test ever reaches the real SMS/push sender
 """
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.modules.reconciliation.routes.dependencies import get_today
+from app.modules.reconciliation.routes.dependencies import get_on_outcome, get_today
 from app.modules.reconciliation.routes.reconciliation_routes import router
 from app.modules.reconciliation.tests.conftest import RUN_DATE
 from app.modules.reconciliation.tests.routes.support import caller
@@ -24,7 +26,13 @@ from app.shared.database.dependencies import get_db
 
 
 @pytest.fixture
-def make_client(session):
+def route_outcomes():
+    """Every PaymentOutcome the routes notified, in order."""
+    return []
+
+
+@pytest.fixture
+def make_client(session, route_outcomes):
     def _make(current_user=None):
         # Fixture rows become part of the outer test transaction, so a
         # session.rollback() in a test removes only what a route did not commit.
@@ -35,6 +43,7 @@ def make_client(session):
             {
                 get_db: lambda: session,
                 get_today: lambda: RUN_DATE,
+                get_on_outcome: lambda: route_outcomes.append,
             }
         )
         if current_user is not None:
