@@ -172,8 +172,12 @@ def hold_funds(
     who: str,
     why: str,
     performed_by_user_id: int | None = None,
+    expire_blocks: bool = True,
 ) -> HoldResult:
     """Move `amount` (bill + fee) from Available to Held for one payment.
+
+    Set `expire_blocks` to False only when the caller has already expired the
+    owner's blocks before starting this hold.
 
     Raises InvalidAmount, WalletNotFound, AccountBlocked (owner is Blocked),
     HoldAlreadyExists (this payment already has a hold) and InsufficientFunds.
@@ -186,7 +190,8 @@ def hold_funds(
     if owner_id is None:
         raise WalletNotFound(f"wallet {wallet_id} not found")
 
-    expire_user_blocks(owner_id)
+    if expire_blocks:
+        expire_user_blocks(owner_id)
 
     wallet = lock_wallets(session, {wallet_id})[wallet_id]
 

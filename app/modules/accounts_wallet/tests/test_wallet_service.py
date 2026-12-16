@@ -460,6 +460,29 @@ def test_legacy_blocked_user_still_rejects_hold(
         hold_lazy_case(session, lazy_expiration_case)
 
 
+def test_skip_expiration_still_rejects_blocked_owner(
+    test_session_factory, lazy_expiration_case, monkeypatch
+):
+    lazy_expiration_case["set_block_state"](status="Blocked")
+
+    def fail_expiration(user_id):
+        raise AssertionError("expiration must be skipped")
+
+    monkeypatch.setattr(wallet_service, "expire_user_blocks", fail_expiration)
+
+    with test_session_factory() as session:
+        with pytest.raises(AccountBlocked):
+            hold_funds(
+                session,
+                wallet_id=lazy_expiration_case["wallet_id"],
+                payment_id=lazy_expiration_case["payment_id"],
+                amount=D("50.00"),
+                who="system:test",
+                why="skip expiration test",
+                expire_blocks=False,
+            )
+
+
 def test_active_user_can_still_hold_normally(
     test_session_factory, lazy_expiration_case
 ):
