@@ -9,6 +9,7 @@ import app.modules.fraud_checks.models
 import app.modules.notifications.models
 import app.modules.payment_processing.models
 import app.modules.reconciliation.models
+import app.shared.events.idempotency
 
 # Import all models so Alembic can detect their tables.
 # We will add the model imports after checking the models/__init__.py files.
