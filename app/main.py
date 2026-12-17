@@ -7,6 +7,7 @@ from app.modules.accounts_wallet.routes.account_routes import router as account_
 from app.modules.accounts_wallet.routes.refund_routes import router as refund_router
 from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
+from app.modules.biller_catalog.routes.admin_routes import router as admin_router
 from app.modules.biller_catalog.routes.catalog_routes import router as catalog_router
 from app.modules.biller_integration import get_adapter
 from app.modules.biller_integration.callbacks import router as biller_callback_router
@@ -70,6 +71,7 @@ app.include_router(support_payment_router)
 app.include_router(payment_router)
 app.include_router(catalog_router)
 app.include_router(reconciliation_router)
+app.include_router(admin_router)
 
 # One shared customer notifier (SMS + push). The pay route gets it through its
 # own dependency (get_on_outcome is cached, so it is this same object); the
