@@ -661,4 +661,11 @@ reconciliation_reports ||--o{ reconciliation_differences : flags
 
 payments |o--o{ reconciliation_differences : concerns
 
+entity processed_events {
+  * consumer : varchar(50) <<PK>>
+  * event_id : varchar(36) <<PK>>
+  --
+  * event_type : varchar(50)
+  * processed_at : timestamptz
+}
 @enduml

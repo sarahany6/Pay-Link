@@ -37,6 +37,7 @@ def get_on_outcome(request: Request) -> Callable[[PaymentOutcome], None]:
     """
     return getattr(request.app.state, "on_outcome", _notify_nobody)
 
+
 def announce_settlement_file(settlement_file_id: int) -> None:
     """Publish SettlementFileReceived. A broker problem never fails the upload:
     the nightly job and the reconcile route still pick the file up."""
@@ -51,6 +52,7 @@ def announce_settlement_file(settlement_file_id: int) -> None:
 
 def get_file_announcer() -> Callable[[int], None]:
     return announce_settlement_file
+
 
 async def read_csv_body(request: Request) -> str:
     """The raw request body as text: the settlement CSV.
