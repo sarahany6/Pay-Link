@@ -22,10 +22,9 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import text
 
 from app.modules.biller_catalog.daily_totals import BillerDailyTotal, daily_totals
-from app.modules.biller_catalog.tests.support import add_biller, add_service
+from app.modules.biller_catalog.tests.support import add_biller, add_service, insert_row
 
 CAIRO = ZoneInfo("Africa/Cairo")
 DAY = date(2026, 12, 15)
@@ -34,14 +33,6 @@ ZERO = Decimal("0.00")
 
 def at_cairo(day, hour=0, minute=0):
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=CAIRO)
-
-
-def insert_row(session, table, **values):
-    """Insert one row with plain SQL and return its id (names come from the test)."""
-    columns = ", ".join(values)
-    placeholders = ", ".join(f":{name}" for name in values)
-    statement = text(f"INSERT INTO {table} ({columns}) VALUES ({placeholders}) RETURNING id")
-    return session.execute(statement, values).scalar_one()
 
 
 @pytest.fixture

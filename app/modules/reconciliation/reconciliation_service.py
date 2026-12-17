@@ -33,8 +33,7 @@ reconcile never notifies anyone: it only lists the payments it completed or
 failed (the `resolved` argument), and the caller notifies after its commit.
 """
 
-from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -60,8 +59,8 @@ from app.modules.reconciliation.models import (
     SettlementLine,
 )
 from app.modules.reconciliation.settlement_parser import FAILED, SUCCESS
+from app.shared.cairo_time import CAIRO, cairo_day_bounds
 
-CAIRO = ZoneInfo("Africa/Cairo")
 TRIGGER = "reconciliation"  # trigger_source / audit "who" of every outcome
 MISSING_IN_PAYLINK = "MissingInPayLink"
 MISSING_IN_SETTLEMENT = "MissingInSettlement"
@@ -79,13 +78,6 @@ MAX_REQUERIES = len(RULES.requery_delays_minutes)
 def today_in_cairo() -> date:
     """The default run_date of a report (the routes' get_today uses it too)."""
     return datetime.now(CAIRO).date()
-
-
-def _cairo_day(business_date: date) -> tuple[datetime, datetime]:
-    """[start, end) of the business date in Cairo time (summer time included)."""
-    start = datetime.combine(business_date, time.min, tzinfo=CAIRO)
-    end = datetime.combine(business_date + timedelta(days=1), time.min, tzinfo=CAIRO)
-    return start, end
 
 
 class _Run:
@@ -233,7 +225,7 @@ def reconcile(
             run.check_line(line, payment)
 
     listed = {line.payment_reference for line in lines}
-    start, end = _cairo_day(settlement_file.business_date)
+    start, end = cairo_day_bounds(settlement_file.business_date)
     expected = list_payments_for_services(
         session, service_ids, created_from=start, created_before=end,
         states=EXPECTED_IN_FILE,

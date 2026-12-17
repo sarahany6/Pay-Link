@@ -9,7 +9,7 @@ The fee rule test shows the brief's point: the next quote_fee uses the new
 value at once, with no restart. Writes are audited like the catalog routes.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -20,11 +20,12 @@ from app.modules.biller_catalog.tests.admin_routes.support import (
     REASON,
     assert_one_audit,
     audits,
-    insert_row,
 )
+from app.modules.biller_catalog.tests.support import insert_row
 from app.modules.fees_commissions import quote_fee
 
 CAIRO = ZoneInfo("Africa/Cairo")
+TODAY = date(2026, 12, 15)
 UNKNOWN_ID = 999_999
 
 
@@ -33,7 +34,7 @@ def quote(session, fee_rule_id, amount="350.00"):
         session,
         fee_rule_id=fee_rule_id,
         bill_amount=Decimal(amount),
-        today=datetime(2026, 12, 15).date(),
+        today=TODAY,
     )
 
 

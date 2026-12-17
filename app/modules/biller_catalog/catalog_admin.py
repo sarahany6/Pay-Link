@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.biller_catalog.exceptions import (
     BillerNotFound,
+    CatalogError,
     DuplicateCatalogName,
     InvalidCatalogData,
     ServiceNotFound,
@@ -138,24 +139,25 @@ def _write(session: Session, change: Callable[[], None]) -> None:
         raise
 
 
+def _lock(session: Session, model: type, row_id: object, not_found: type[CatalogError]):
+    """Read a Biller or BillerService row again and lock it (SELECT ... FOR UPDATE).
+
+    A bad id (not a positive BIGINT) is reported like an unknown one.
+    """
+    row = None
+    if _valid_id(row_id):
+        row = session.get(model, row_id, with_for_update=True, populate_existing=True)
+    if row is None:
+        raise not_found(f"{model.__name__} {row_id!r} not found")
+    return row
+
+
 def _lock_biller(session: Session, biller_id: int) -> Biller:
-    biller = None
-    if _valid_id(biller_id):
-        biller = session.get(Biller, biller_id, with_for_update=True, populate_existing=True)
-    if biller is None:
-        raise BillerNotFound(f"biller {biller_id!r} not found")
-    return biller
+    return _lock(session, Biller, biller_id, BillerNotFound)
 
 
 def _lock_service(session: Session, service_id: int) -> BillerService:
-    service = None
-    if _valid_id(service_id):
-        service = session.get(
-            BillerService, service_id, with_for_update=True, populate_existing=True
-        )
-    if service is None:
-        raise ServiceNotFound(f"service {service_id!r} not found")
-    return service
+    return _lock(session, BillerService, service_id, ServiceNotFound)
 
 
 def _biller_copy(biller: Biller) -> AdminBiller:

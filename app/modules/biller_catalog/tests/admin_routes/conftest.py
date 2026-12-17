@@ -22,8 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.modules.biller_catalog.routes.admin_routes import router
-from app.modules.biller_catalog.tests.admin_routes.support import insert_row
-from app.modules.biller_catalog.tests.support import add_biller, add_service
+from app.modules.biller_catalog.tests.support import add_biller, add_service, insert_row
 from app.shared.auth.dependencies import get_current_user
 from app.shared.database.dependencies import get_db
 

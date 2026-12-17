@@ -1,18 +1,10 @@
-"""Helpers for the admin route tests: plain-SQL rows and the audit trail."""
+"""Helpers for the admin route tests: the reason every write sends and the audit trail."""
 
 from types import SimpleNamespace
 
 from sqlalchemy import text
 
 REASON = "ticket ADM-42"
-
-
-def insert_row(session, table, **values):
-    """Insert one row with plain SQL and return its id (names come from the test)."""
-    columns = ", ".join(values)
-    placeholders = ", ".join(f":{name}" for name in values)
-    statement = text(f"INSERT INTO {table} ({columns}) VALUES ({placeholders}) RETURNING id")
-    return session.execute(statement, values).scalar_one()
 
 
 def audits(session):
