@@ -31,6 +31,7 @@ from app.modules.reconciliation.queries import (
 )
 from app.modules.reconciliation.reconciliation_service import reconcile
 from app.modules.reconciliation.routes.dependencies import (
+    get_file_announcer,
     get_on_outcome,
     get_today,
     read_csv_body,

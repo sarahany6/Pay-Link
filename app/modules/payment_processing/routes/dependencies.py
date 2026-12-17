@@ -20,6 +20,8 @@ from app.modules.notifications.observers import PushObserver, SmsObserver
 from app.modules.notifications.providers import FakeProvider, NotificationProvider
 from app.modules.payment_processing.pay_flow import AdapterFactory, FraudCheck, OnOutcome
 from app.shared.database import SessionLocal
+from app.shared.events.bus import event_bus_from_env
+from app.shared.events.publisher import make_event_publisher
 
 CAIRO = ZoneInfo("Africa/Cairo")
 
@@ -82,9 +84,14 @@ def build_on_outcome(
 def get_on_outcome() -> OnOutcome:
     """Built once and shared by the pay route and the TopUpNet callbacks (main.py).
 
-    FakeProvider is the only provider Notifications has; a real SMS or push
-    sender replaces it here.
+    With REDIS_URL set, outcomes are published as events and the
+    notifications worker (app/worker.py) sends the messages; the direct path is
+    only the fallback for a broker that is down. Without it, the app sends them
+    itself. FakeProvider is the only provider Notifications has; a real SMS or
+    push sender replaces it here and in app/worker.py.
     """
-    return build_on_outcome(
+    direct = build_on_outcome(
         provider=FakeProvider(), recipient_for=phone_number_lookup(SessionLocal)
     )
+    bus = event_bus_from_env()
+    return direct if bus is None else make_event_publisher(bus, fallback=direct)
