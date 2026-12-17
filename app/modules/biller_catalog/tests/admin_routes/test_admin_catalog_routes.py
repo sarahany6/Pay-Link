@@ -26,7 +26,8 @@ from app.modules.biller_catalog.tests.admin_routes.support import (
 UNKNOWN_ID = 999_999
 
 
-def service_body(fee_rule_id, **overrides):
+def service_body(fee_rule_id, overrides=None):
+    """A valid create-service body; overrides (a dict) replace its fields."""
     body = {
         "name": "Postpaid",
         "fee_rule_id": fee_rule_id,
@@ -35,7 +36,7 @@ def service_body(fee_rule_id, **overrides):
         "required_fields": ["account_number"],
         "reason": REASON,
     }
-    body.update(overrides)
+    body.update(overrides or {})
     return body
 
 
@@ -214,7 +215,7 @@ def test_create_service_under_an_unknown_biller_gives_404(session, admin_client,
 def test_create_service_with_bad_data_gives_422(session, admin_client, catalog, overrides):
     response = admin_client.post(
         f"/admin/billers/{catalog.electroco_id}/services",
-        json=service_body(catalog.fee_rule_id, **overrides),
+        json=service_body(catalog.fee_rule_id, overrides),
     )
 
     assert response.status_code == 422
@@ -224,7 +225,7 @@ def test_create_service_with_bad_data_gives_422(session, admin_client, catalog, 
 def test_create_service_with_a_used_name_gives_409(session, admin_client, catalog):
     response = admin_client.post(
         f"/admin/billers/{catalog.electroco_id}/services",
-        json=service_body(catalog.fee_rule_id, name="Prepaid"),
+        json=service_body(catalog.fee_rule_id, {"name": "Prepaid"}),
     )
 
     assert response.status_code == 409
