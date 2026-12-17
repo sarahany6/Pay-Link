@@ -7,12 +7,13 @@ transaction (same rule as the wallet service). The repository only flushes.
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import Row, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.payment_processing.idempotency import DuplicateKey
-from app.modules.payment_processing.models import Payment
+from app.modules.payment_processing.models import Payment, PaymentStateChange
+from app.modules.payment_processing.state.states import SentToBiller, Unknown
 
 IDEMPOTENCY_CONSTRAINT = "uq_payments_customer_id_idempotency_key"
 # The columns of a PaymentSummary (payment_queries.py), named like its fields.
@@ -86,6 +87,46 @@ class PaymentRepository:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).first()
+
+    # ---- the re-query scheduler's queries (see requery.py) ---------------------------
+    def due_for_requery_ids(self, now: datetime) -> list[int]:
+        """Unknown payments whose next re-query time has come, earliest first."""
+        return list(
+            self._session.scalars(
+                select(Payment.id)
+                .where(
+                    Payment.state == Unknown.name,
+                    Payment.next_requery_at.is_not(None),
+                    Payment.next_requery_at <= now,
+                )
+                .order_by(Payment.next_requery_at, Payment.id)
+            )
+        )
+
+    def stale_sent_to_biller_ids(self, entered_before: datetime) -> list[int]:
+        """Payments still in SentToBiller that entered it before the given time,
+        oldest first (the time comes from their SentToBiller history row)."""
+        return list(
+            self._session.scalars(
+                select(Payment.id)
+                .join(PaymentStateChange, PaymentStateChange.payment_id == Payment.id)
+                .where(
+                    Payment.state == SentToBiller.name,
+                    PaymentStateChange.to_state == SentToBiller.name,
+                    PaymentStateChange.changed_at < entered_before,
+                )
+                .order_by(PaymentStateChange.changed_at, Payment.id)
+            )
+        )
+
+    def unknown_since(self, payment_id: int) -> datetime | None:
+        """When the payment last became Unknown (its history row), or None."""
+        return self._session.scalar(
+            select(func.max(PaymentStateChange.changed_at)).where(
+                PaymentStateChange.payment_id == payment_id,
+                PaymentStateChange.to_state == Unknown.name,
+            )
+        )
 
     # ---- read-only rows for other modules (see payment_queries.py) -------------------
     # These select columns, not Payment objects: the values come straight from

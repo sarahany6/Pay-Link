@@ -23,15 +23,14 @@ during that network call. So it takes a session factory, not a session:
 
 If the process dies between the two transactions, the payment stays in
 SentToBiller with its money held, and a retry with the same key returns it
-without calling the biller again, so nobody is charged twice. Nothing resolves
-such a payment yet: reconciliation only looks at Completed and Unknown
-payments. The re-query stage will move a SentToBiller payment that is older
-than the biller timeout plus a margin to Unknown; until then this is a known
-gap.
+without calling the biller again, so nobody is charged twice. The re-query
+scheduler's stale sweep (requery.py) later moves such a payment to Unknown,
+and its re-queries or reconciliation then settle it.
 
 outcome_of, notify_safely and apply_biller_answer are also used by
 payment_callbacks.py, so the pay call and a callback record an answer and
-notify in exactly the same way. They are not exported from the package.
+notify in exactly the same way; the re-query scheduler (requery.py) uses
+outcome_of, notify_safely and status_reason_or too.
 
 Other modules are used through their package interfaces only. The fraud check
 and the outcome notification are injected (Members 2 and 4 plug them in later);
@@ -178,7 +177,7 @@ def _egp(value: Decimal) -> str:
     return text.removesuffix(".00")
 
 
-def _reason(text: str | None, fallback: str) -> str:
+def status_reason_or(text: str | None, fallback: str) -> str:
     """A reason fit for payments.status_reason: the given text, or the fallback
     when it is missing or blank, cut to the column size."""
     chosen = text if text and text.strip() else fallback
@@ -426,7 +425,7 @@ def _rejection(
     if not decision.rejected:
         return None, None
     # Member 2's FraudDecision carries rule_id; a check without one stores None
-    return _reason(decision.reason, FRAUD_FALLBACK), getattr(decision, "rule_id", None)
+    return status_reason_or(decision.reason, FRAUD_FALLBACK), getattr(decision, "rule_id", None)
 
 
 def _hold(session: Session, payment: Payment, actor: str) -> str | None:
@@ -487,7 +486,7 @@ def apply_biller_answer(
             session,
             payment_id,
             trigger_source=trigger_source,
-            reason=_reason(result.reason, REFUSED_FALLBACK),
+            reason=status_reason_or(result.reason, REFUSED_FALLBACK),
         )
     if result.outcome == BillerOutcome.UNKNOWN:
         payment = transition(

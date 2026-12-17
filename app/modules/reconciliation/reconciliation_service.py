@@ -28,7 +28,9 @@ fail_payment, which lock the payment and let the first event win.
 
 The settlement file row is locked first, so two runs on the same file wait
 for each other; a second run returns the first report and writes nothing.
-Nothing is committed here: the caller commits or rolls back.
+Nothing is committed here: the caller commits or rolls back. That is also why
+reconcile never notifies anyone: it only lists the payments it completed or
+failed (the `resolved` argument), and the caller notifies after its commit.
 """
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -41,11 +43,14 @@ from app.config import RULES
 from app.modules.biller_catalog import service_ids_for_biller
 from app.modules.payment_processing import (
     InvalidTransition,
+    Payment,
+    PaymentOutcome,
     PaymentSummary,
     complete_payment,
     fail_payment,
     get_payments_by_references,
     list_payments_for_services,
+    outcome_of,
 )
 from app.modules.reconciliation.exceptions import SettlementFileNotFound
 from app.modules.reconciliation.models import (
@@ -71,6 +76,11 @@ EXPECTED_IN_FILE = ("Completed", "Unknown")
 MAX_REQUERIES = len(RULES.requery_delays_minutes)
 
 
+def today_in_cairo() -> date:
+    """The default run_date of a report (the routes' get_today uses it too)."""
+    return datetime.now(CAIRO).date()
+
+
 def _cairo_day(business_date: date) -> tuple[datetime, datetime]:
     """[start, end) of the business date in Cairo time (summer time included)."""
     start = datetime.combine(business_date, time.min, tzinfo=CAIRO)
@@ -86,10 +96,17 @@ class _Run:
         session: Session,
         settlement_file: SettlementFile,
         report: ReconciliationReport,
+        resolved: list[PaymentOutcome] | None,
     ) -> None:
         self.session = session
         self.file = settlement_file
         self.report = report
+        self.resolved = resolved
+
+    def note_resolved(self, payment: Payment) -> None:
+        """Remember a payment this run completed or failed, for the caller."""
+        if self.resolved is not None:
+            self.resolved.append(outcome_of(payment))
 
     def flag(
         self,
@@ -131,7 +148,8 @@ class _Run:
         """Apply the file's answer. If another event won the race, compare again."""
         try:
             if line.status == SUCCESS:
-                complete_payment(self.session, payment.id, trigger_source=TRIGGER)
+                completed = complete_payment(self.session, payment.id, trigger_source=TRIGGER)
+                self.note_resolved(completed.payment)
             else:
                 self.fail(payment, f"listed as FAILED in settlement file {self.file.file_name}")
         except InvalidTransition:  # it left Unknown after we read it
@@ -146,7 +164,8 @@ class _Run:
 
     def fail(self, payment: PaymentSummary, reason: str) -> None:
         """Fail the payment (hold released once, then Refunded); reason goes to the SMS."""
-        fail_payment(self.session, payment.id, trigger_source=TRIGGER, reason=reason)
+        failed = fail_payment(self.session, payment.id, trigger_source=TRIGGER, reason=reason)
+        self.note_resolved(failed)
 
 
 def _lock_file(session: Session, settlement_file_id: int) -> SettlementFile:
@@ -161,13 +180,21 @@ def _lock_file(session: Session, settlement_file_id: int) -> SettlementFile:
 
 
 def reconcile(
-    session: Session, settlement_file_id: int, *, run_date: date | None = None
+    session: Session,
+    settlement_file_id: int,
+    *,
+    run_date: date | None = None,
+    resolved: list[PaymentOutcome] | None = None,
 ) -> ReconciliationReport:
     """Write the file's report and differences, and resolve its Unknown payments.
 
-    run_date defaults to today in Cairo. Returns the report (flushed, not
-    committed); a file that already has a report gets that report back and
-    nothing is written. Raises SettlementFileNotFound, and the errors of
+    run_date defaults to today in Cairo. When a `resolved` list is given, a
+    frozen PaymentOutcome of every payment this run completed or failed is
+    appended to it, in order, so the caller can notify after its commit.
+
+    Returns the report (flushed, not committed); a file that already has a
+    report gets that report back and nothing is written (nothing is listed in
+    `resolved` either). Raises SettlementFileNotFound, and the errors of
     complete_payment / fail_payment other than InvalidTransition.
     """
     settlement_file = _lock_file(session, settlement_file_id)
@@ -180,12 +207,12 @@ def reconcile(
 
     report = ReconciliationReport(
         settlement_file_id=settlement_file.id,
-        run_date=run_date or datetime.now(CAIRO).date(),
+        run_date=run_date or today_in_cairo(),
         generated_at=datetime.now(UTC),
     )
     session.add(report)
     session.flush()  # the differences need report.id
-    run = _Run(session, settlement_file, report)
+    run = _Run(session, settlement_file, report, resolved)
 
     lines = session.scalars(
         select(SettlementLine)
