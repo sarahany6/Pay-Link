@@ -2,7 +2,7 @@
 
 Tests replace get_today and get_on_outcome with app.dependency_overrides.
 """
-
+import logging
 from collections.abc import Callable
 from datetime import date
 
@@ -10,6 +10,10 @@ from fastapi import HTTPException, Request, status
 
 from app.modules.payment_processing import PaymentOutcome
 from app.modules.reconciliation.reconciliation_service import today_in_cairo
+from app.shared.events import SettlementFileReceived
+from app.shared.events.bus import event_bus_from_env
+
+logger = logging.getLogger(__name__)
 
 NOT_UTF8 = "the file is not UTF-8 text"
 
@@ -32,6 +36,22 @@ def get_on_outcome(request: Request) -> Callable[[PaymentOutcome], None]:
     module's routes. An app without it notifies nobody.
     """
     return getattr(request.app.state, "on_outcome", _notify_nobody)
+
+
+def announce_settlement_file(settlement_file_id: int) -> None:
+    """Publish SettlementFileReceived. A broker problem never fails the upload:
+    the nightly job and the reconcile route still pick the file up."""
+    bus = event_bus_from_env()
+    if bus is None:
+        return
+    try:
+        bus.publish(SettlementFileReceived(settlement_file_id))
+    except Exception:
+        logger.exception("could not announce settlement file %s", settlement_file_id)
+
+
+def get_file_announcer() -> Callable[[int], None]:
+    return announce_settlement_file
 
 
 async def read_csv_body(request: Request) -> str:

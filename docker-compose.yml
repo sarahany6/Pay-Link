@@ -10,7 +10,12 @@ services:
       ELECTROCO_SECRET: dev-only-electroco-secret
       AQUACO_URL: http://aquaco:9002
       TOPUPNET_URL: http://topupnet:9003
+      REDIS_URL: redis://redis:6379/0
     depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
       db:
         condition: service_healthy
       electroco:
@@ -18,6 +23,52 @@ services:
       aquaco:
         condition: service_healthy
       topupnet:
+        condition: service_healthy
+
+  migrate:
+    build: .
+    command: sh -c "alembic upgrade head && python -m app.shared.seed"
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink@db:5432/paylink
+    depends_on:
+      db:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  notifications-worker:
+    build: .
+    command: python -m app.worker notifications
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink@db:5432/paylink
+      REDIS_URL: redis://redis:6379/0
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  reconciliation-worker:
+    build: .
+    command: python -m app.worker reconciliation
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink@db:5432/paylink
+      REDIS_URL: redis://redis:6379/0
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
 
   db:
@@ -71,3 +122,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+volumes:
+  redis-data:

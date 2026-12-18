@@ -31,6 +31,7 @@ from app.modules.reconciliation.queries import (
 )
 from app.modules.reconciliation.reconciliation_service import reconcile
 from app.modules.reconciliation.routes.dependencies import (
+    get_file_announcer,
     get_on_outcome,
     get_today,
     read_csv_body,
@@ -55,6 +56,7 @@ AdminCaller = Annotated[object, Depends(require_role(ADMIN_ROLE))]
 CsvBody = Annotated[str, Depends(read_csv_body)]
 Today = Annotated[date, Depends(get_today)]
 OnOutcome = Annotated[Callable[[PaymentOutcome], None], Depends(get_on_outcome)]
+Announcer = Annotated[Callable[[int], None], Depends(get_file_announcer)]
 BillerId = Annotated[int, Path(gt=0, description="The biller that sent the file.")]
 FileId = Annotated[int, Path(gt=0, description="The settlement file's id.")]
 
@@ -129,6 +131,7 @@ def upload_settlement_file(
     db: DBSession,
     admin: AdminCaller,
     content: CsvBody,
+    announce: Announcer,
 ) -> SettlementFileResponse:
     """Store the file and its lines. The body is the CSV itself
     (payment_reference,amount,status). A bad file stores nothing."""
@@ -148,6 +151,7 @@ def upload_settlement_file(
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     response = _file_response(settlement_file)
     db.commit()
+    announce(response.id)
     return response
 
 
