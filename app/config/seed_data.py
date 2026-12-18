@@ -60,7 +60,7 @@ BILLER_SERVICES = [
         "name": "Water bill",
         "min_amount": RULES.min_single_payment,
         "max_amount": RULES.max_single_payment,
-        "required_fields": [],
+        "required_fields": ["account_number"],
     },
     {
         "biller": "TopUpNet",

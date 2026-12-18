@@ -16,6 +16,9 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,  # drop dead connections instead of failing a request
+    # The defaults (5 + 10) are for development. Raise them for load tests.
+    pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "10")),
     future=True,
 )
 
