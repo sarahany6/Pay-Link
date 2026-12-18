@@ -91,8 +91,8 @@ def build_consumer(role: str, client, session_factory) -> RedisStreamConsumer:
         publisher = PaymentEventPublisher()
         provider = FakeProvider()
         recipient_for = phone_number_lookup(session_factory)
-        publisher.subscribe(SmsObserver(provider, recipient_for))
-        publisher.subscribe(PushObserver(provider, recipient_for))
+        publisher.subscribe(SmsObserver(provider, recipient_for, session_factory))
+        publisher.subscribe(PushObserver(provider, recipient_for, session_factory))
         stream, handler = PAYMENTS_STREAM, notification_handler(publisher)
     elif role == "reconciliation":
         on_outcome = make_event_publisher(RedisEventBus(client))

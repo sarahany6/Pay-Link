@@ -71,12 +71,15 @@ def phone_number_lookup(session_factory: Callable[[], Session]) -> Callable[[int
 
 
 def build_on_outcome(
-    *, provider: NotificationProvider, recipient_for: Callable[[int], str]
+    *,
+    provider: NotificationProvider,
+    recipient_for: Callable[[int], str],
+    session_factory: Callable[[], Session] | None = None,
 ) -> OnOutcome:
     """Notifications' publisher with an SMS and a Push observer, behind make_on_outcome."""
     publisher = PaymentEventPublisher()
-    publisher.subscribe(SmsObserver(provider, recipient_for))
-    publisher.subscribe(PushObserver(provider, recipient_for))
+    publisher.subscribe(SmsObserver(provider, recipient_for, session_factory))
+    publisher.subscribe(PushObserver(provider, recipient_for, session_factory))
     return make_on_outcome(publisher)
 
 
@@ -91,7 +94,9 @@ def get_on_outcome() -> OnOutcome:
     push sender replaces it here and in app/worker.py.
     """
     direct = build_on_outcome(
-        provider=FakeProvider(), recipient_for=phone_number_lookup(SessionLocal)
+        provider=FakeProvider(),
+        recipient_for=phone_number_lookup(SessionLocal),
+        session_factory=SessionLocal,
     )
     bus = event_bus_from_env()
     return direct if bus is None else make_event_publisher(bus, fallback=direct)
