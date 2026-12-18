@@ -10,6 +10,7 @@ services:
       ELECTROCO_SECRET: dev-only-electroco-secret
       AQUACO_URL: http://aquaco:9002
       TOPUPNET_URL: http://topupnet:9003
+      TOPUPNET_SECRET: dev-only-topupnet-secret
       REDIS_URL: redis://redis:6379/0
     depends_on:
       migrate:
