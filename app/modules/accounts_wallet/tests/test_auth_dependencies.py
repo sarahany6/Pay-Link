@@ -240,7 +240,7 @@ def protected_client(monkeypatch, session):
     app = FastAPI()
 
     @app.get("/protected")
-    def protected(user: User = Depends(auth_dependencies.get_current_user)):
+    def protected(user: User = Depends(auth_dependencies.get_current_user)):  # noqa: B008
         return {"id": user.id}
 
     app.dependency_overrides[auth_dependencies.get_db] = lambda: session

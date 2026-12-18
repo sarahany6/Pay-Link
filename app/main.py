@@ -14,7 +14,9 @@ from app.modules.biller_integration import get_adapter
 from app.modules.biller_integration.callbacks import router as biller_callback_router
 from app.modules.payment_processing import register_payment_callbacks
 from app.modules.payment_processing.routes.dependencies import get_on_outcome
-from app.modules.payment_processing.routes.payment_routes import router as payment_router
+from app.modules.payment_processing.routes.payment_routes import (
+    router as payment_router,
+)
 from app.modules.reconciliation.routes.reconciliation_routes import (
     router as reconciliation_router,
 )
