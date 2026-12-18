@@ -5,6 +5,11 @@ service functions through app/modules/reconciliation/__init__.py. In the
 other direction, reconciliation code may use another module only through
 that module's package (`from app.modules.payment_processing import ...`),
 never its models, repository or services sub-packages.
+
+One exception, in ALLOWED_FOREIGN_IMPORTS: app.modules.accounts_wallet.services
+is Accounts and Wallet's public service interface (its __init__.py says so;
+the pay flow and the admin catalog routes use it too). The reconciliation
+routes take record_audit from it.
 """
 
 import ast
@@ -37,6 +42,9 @@ def test_every_error_is_a_reconciliation_error():
         assert issubclass(getattr(reconciliation, name), reconciliation.ReconciliationError)
 
 
+ALLOWED_FOREIGN_IMPORTS = {"app.modules.accounts_wallet.services"}
+
+
 def imported_modules(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
@@ -54,6 +62,8 @@ def test_reconciliation_code_uses_other_modules_only_through_their_package():
         for module in imported_modules(path):
             parts = module.split(".")
             if parts[:2] != ["app", "modules"] or len(parts) < 3:
+                continue
+            if module in ALLOWED_FOREIGN_IMPORTS:
                 continue
             if parts[2] != "reconciliation" and len(parts) > 3:
                 wrong.append(f"{path.name}: {module}")
