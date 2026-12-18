@@ -4,10 +4,13 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import app.shared.auth.dependencies as auth_dependencies
+import app.shared.auth.jwt as jwt_module
+import jwt
 import pytest
 from app.modules.accounts_wallet.models import User
 from app.modules.accounts_wallet.services import account_status_service
-from fastapi import HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 
@@ -227,3 +230,50 @@ def test_active_user_authentication_is_unchanged(
 
     assert authenticated.id == user_id
     assert authenticated.status == "Active"
+
+
+@pytest.fixture
+def protected_client(monkeypatch, session):
+    secret = "test-auth-secret"
+    monkeypatch.setattr(jwt_module, "SECRET_KEY", secret)
+
+    app = FastAPI()
+
+    @app.get("/protected")
+    def protected(user: User = Depends(auth_dependencies.get_current_user)):
+        return {"id": user.id}
+
+    app.dependency_overrides[auth_dependencies.get_db] = lambda: session
+    return TestClient(app, raise_server_exceptions=False), secret
+
+
+@pytest.mark.parametrize(
+    "token_factory",
+    [
+        lambda secret: "abc",
+        lambda secret: jwt.encode(
+            {"sub": "1", "exp": datetime.now(UTC) - timedelta(minutes=1)},
+            secret,
+            algorithm="HS256",
+        ),
+        lambda secret: jwt.encode(
+            {"sub": "1", "exp": datetime.now(UTC) + timedelta(minutes=5)},
+            "wrong-secret",
+            algorithm="HS256",
+        ),
+        lambda secret: jwt.encode(
+            {"sub": "not-an-integer", "exp": datetime.now(UTC) + timedelta(minutes=5)},
+            secret,
+            algorithm="HS256",
+        ),
+    ],
+)
+def test_invalid_or_expired_tokens_return_401(protected_client, token_factory):
+    client, secret = protected_client
+    response = client.get(
+        "/protected",
+        headers={"Authorization": f"Bearer {token_factory(secret)}"},
+    )
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
