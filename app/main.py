@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from app.modules.accounts_wallet.routes.account_routes import router as account_router
+from app.modules.accounts_wallet.routes.auth_routes import router as auth_router
 from app.modules.accounts_wallet.routes.refund_routes import router as refund_router
 from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
@@ -13,7 +14,9 @@ from app.modules.biller_integration import get_adapter
 from app.modules.biller_integration.callbacks import router as biller_callback_router
 from app.modules.payment_processing import register_payment_callbacks
 from app.modules.payment_processing.routes.dependencies import get_on_outcome
-from app.modules.payment_processing.routes.payment_routes import router as payment_router
+from app.modules.payment_processing.routes.payment_routes import (
+    router as payment_router,
+)
 from app.modules.reconciliation.routes.reconciliation_routes import (
     router as reconciliation_router,
 )
@@ -62,6 +65,7 @@ def health():
 
 # Accounts Wallet Routes
 app.include_router(account_router)
+app.include_router(auth_router)
 app.include_router(wallet_router)
 app.include_router(topup_router)
 app.include_router(refund_router)
