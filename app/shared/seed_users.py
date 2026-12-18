@@ -20,6 +20,7 @@ from app.modules.accounts_wallet import User, Wallet
 from app.shared.auth.password import hash_password
 from app.shared.database import SessionLocal
 
+# DEV ONLY logins (they are also listed in the README).
 # The users CHECKs decide the fields: only an Agent has shop_name and
 # terminal_id, and only a Customer has verification_level_id (so none here).
 DEMO_USERS: list[dict[str, Any]] = [
@@ -59,9 +60,12 @@ def _find_user(session: Session, row: dict[str, Any]) -> User | None:
 
 
 def _ensure_agent_wallet(session: Session, user: User) -> None:
-    """settle_funds credits the commission to the agent's wallet and raises
-    WalletNotFound without one. Same row as _create_wallet in
-    account_service.py (private, so not imported here)."""
+    """Give the Agent a wallet if it has none.
+
+    settle_funds credits the commission to the agent's wallet and raises
+    WalletNotFound without one. This is the same row that the private
+    _create_wallet in account_service.py makes (Member 2's module, not changed).
+    """
     wallet = session.scalars(select(Wallet).where(Wallet.user_id == user.id)).first()
     if wallet is None:
         session.add(Wallet(user_id=user.id))
@@ -69,7 +73,10 @@ def _ensure_agent_wallet(session: Session, user: User) -> None:
 
 
 def seed_demo_users(session: Session) -> dict[str, str]:
-    """Create the missing demo users. Returns email -> "created" / "already exists"."""
+    """Create the demo users that are missing, then commit once.
+
+    Returns {email: "created" or "already exists"}.
+    """
     result: dict[str, str] = {}
     for row in DEMO_USERS:
         user = _find_user(session, row)
