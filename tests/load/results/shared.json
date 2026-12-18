@@ -1,0 +1,27 @@
+{
+  "label": "shared",
+  "mix": "electroco:1",
+  "wallets": 10,
+  "seconds": 59.0,
+  "requests_received": 601,
+  "received_per_second": 10.2,
+  "completed": 601,
+  "completed_per_second": 10.2,
+  "outcomes": {
+    "Completed": 601
+  },
+  "error_rate_percent": 0.0,
+  "avg_ms": 9063,
+  "p95_ms": 11000,
+  "per_biller": {
+    "electroco": {
+      "outcomes": {
+        "Completed": 601
+      },
+      "requests": 601,
+      "errors": 0,
+      "avg_ms": 9063,
+      "p95_ms": 11000
+    }
+  }
+}
