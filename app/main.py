@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from app.modules.accounts_wallet.routes.account_routes import router as account_router
+from app.modules.accounts_wallet.routes.auth_routes import router as auth_router
 from app.modules.accounts_wallet.routes.refund_routes import router as refund_router
 from app.modules.accounts_wallet.routes.topup_routes import router as topup_router
 from app.modules.accounts_wallet.routes.wallet_routes import router as wallet_router
@@ -62,6 +63,7 @@ def health():
 
 # Accounts Wallet Routes
 app.include_router(account_router)
+app.include_router(auth_router)
 app.include_router(wallet_router)
 app.include_router(topup_router)
 app.include_router(refund_router)

@@ -8,6 +8,14 @@ class WalletModuleError(Exception):
     """Base class of every error raised by this module's services."""
 
 
+class InvalidCredentials(WalletModuleError):
+    """The submitted username or password is invalid."""
+
+
+class AuthAccountBlocked(WalletModuleError):
+    """The authenticated account is not active."""
+
+
 class InvalidAuditData(WalletModuleError, ValueError):
     """The audit record data is blank, too long or otherwise invalid."""
 
