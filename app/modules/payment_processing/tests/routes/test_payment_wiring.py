@@ -18,7 +18,9 @@ from fastapi import FastAPI
 from app.modules.biller_integration import get_adapter
 from app.modules.fraud_checks.services.fraud_service import FraudService
 from app.modules.notifications.providers import FakeProvider
+from app.modules.notifications.tests.fakes import FakeSessionFactory
 from app.modules.payment_processing import PaymentOutcome
+from app.modules.payment_processing.routes import dependencies
 from app.modules.payment_processing.routes.dependencies import (
     build_on_outcome,
     get_adapter_factory,
@@ -106,6 +108,37 @@ def test_a_rejected_payment_is_not_sent_yet():
     on_outcome(outcome("Rejected", reason="insufficient funds"))
 
     assert provider.sent == []
+
+
+def test_with_a_session_factory_both_notifications_are_saved():
+    factory = FakeSessionFactory()
+    on_outcome = build_on_outcome(
+        provider=FakeProvider(), recipient_for=lambda cid: "phone", session_factory=factory
+    )
+
+    on_outcome(outcome("Completed"))
+
+    assert len(factory.sessions) == 2  # one short session per channel
+    assert sorted((n.channel, n.status, n.attempts) for n in factory.saved) == [
+        ("Push", "Sent", 1),
+        ("SMS", "Sent", 1),
+    ]
+
+
+def test_the_direct_path_saves_its_notifications_with_sessionlocal(monkeypatch):
+    received = {}
+
+    def recording_build_on_outcome(**kwargs):
+        received.update(kwargs)
+        return lambda outcome: None
+
+    monkeypatch.setattr(dependencies, "build_on_outcome", recording_build_on_outcome)
+    monkeypatch.setattr(dependencies, "event_bus_from_env", lambda: None)
+
+    # __wrapped__ skips @cache, so the cached on_outcome of other tests is not changed.
+    get_on_outcome.__wrapped__()
+
+    assert received["session_factory"] is SessionLocal
 
 
 def test_the_recipient_is_the_customers_phone_number(session_factory, customer, session):

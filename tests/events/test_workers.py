@@ -32,3 +32,22 @@ def test_reconciliation_announces_only_after_the_commit(monkeypatch):
     assert told == []
     after_commit()
     assert told == ["outcome of file 7"]
+
+
+def test_the_notification_worker_gives_its_session_factory_to_both_observers(monkeypatch):
+    received = []
+
+    class RecordingObserver:
+        def __init__(self, provider, recipient_for, session_factory=None):
+            received.append(session_factory)
+
+        def update(self, event):
+            pass
+
+    monkeypatch.setattr(worker, "SmsObserver", RecordingObserver)
+    monkeypatch.setattr(worker, "PushObserver", RecordingObserver)
+    factory = object()
+
+    worker.build_consumer("notifications", None, factory)
+
+    assert received == [factory, factory]
