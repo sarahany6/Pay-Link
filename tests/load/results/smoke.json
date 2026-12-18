@@ -1,0 +1,27 @@
+{
+  "label": "smoke",
+  "mix": "electroco:1",
+  "wallets": 1500,
+  "seconds": 9.7,
+  "requests_received": 100,
+  "received_per_second": 10.3,
+  "completed": 100,
+  "completed_per_second": 10.3,
+  "outcomes": {
+    "Completed": 100
+  },
+  "error_rate_percent": 0.0,
+  "avg_ms": 8030,
+  "p95_ms": 9100,
+  "per_biller": {
+    "electroco": {
+      "outcomes": {
+        "Completed": 100
+      },
+      "requests": 100,
+      "errors": 0,
+      "avg_ms": 8030,
+      "p95_ms": 9100
+    }
+  }
+}

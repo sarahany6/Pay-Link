@@ -1,0 +1,13 @@
+# Settings for the load test only. Start the stack with both files:
+#   docker compose -f docker-compose.yml -f docker-compose.load.yml up --build -d
+# The default database pool (5 + 10) stalls the app at about 20 concurrent
+# payments, so the pool is larger here. Raise WORKERS only on a machine with
+# several cores (each worker needs up to 60 connections; the limit is 400).
+services:
+  app:
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      DB_POOL_SIZE: "250"
+      DB_MAX_OVERFLOW: "0"
+  db:
+    command: postgres -c max_connections=400

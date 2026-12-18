@@ -1,0 +1,46 @@
+{
+  "label": "mix_baseline",
+  "mix": "electroco:1,aquaco:1,topupnet:1",
+  "wallets": 1500,
+  "seconds": 59.5,
+  "requests_received": 350,
+  "received_per_second": 5.9,
+  "completed": 232,
+  "completed_per_second": 3.9,
+  "outcomes": {
+    "SentToBiller": 118,
+    "Completed": 232
+  },
+  "error_rate_percent": 0.0,
+  "avg_ms": 1122,
+  "p95_ms": 3900,
+  "per_biller": {
+    "aquaco": {
+      "outcomes": {
+        "Completed": 113
+      },
+      "requests": 113,
+      "errors": 0,
+      "avg_ms": 3134,
+      "p95_ms": 4100
+    },
+    "electroco": {
+      "outcomes": {
+        "Completed": 119
+      },
+      "requests": 119,
+      "errors": 0,
+      "avg_ms": 175,
+      "p95_ms": 430
+    },
+    "topupnet": {
+      "outcomes": {
+        "SentToBiller": 118
+      },
+      "requests": 118,
+      "errors": 0,
+      "avg_ms": 151,
+      "p95_ms": 400
+    }
+  }
+}
