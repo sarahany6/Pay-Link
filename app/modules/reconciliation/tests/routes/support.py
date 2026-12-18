@@ -15,10 +15,15 @@ CSV = {"Content-Type": "text/csv"}
 _user_ids = count(1)
 
 
-def caller(role):
+def caller(role, user_id=None):
     """Stands in for the logged-in user. require_role reads only .role, so no
-    users row is needed (and no other module's model is imported)."""
-    return SimpleNamespace(id=next(_user_ids), role=role, status="Active")
+    users row is needed (and no other module's model is imported).
+
+    Give user_id when the route writes the caller's id to the database (the
+    audit record's performed_by_user_id is a foreign key to users.id)."""
+    if user_id is None:
+        user_id = next(_user_ids)
+    return SimpleNamespace(id=user_id, role=role, status="Active")
 
 
 def upload_url(biller_id):

@@ -7,7 +7,9 @@ dependency override:
 
   get_db              the test session (the routes commit through it)
   get_current_user    the chosen caller (no caller: the real authentication
-                      runs, so no token -> 401); require_role itself is real
+                      runs, so no token -> 401); require_role itself is real.
+                      admin_client's caller is a real Admin users row
+                      (admin_id), because the routes audit with its id
   get_today           a fixed run date
   get_on_outcome      records every notification in `route_outcomes`, so no
                       test ever reaches the real SMS/push sender
@@ -19,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from app.modules.reconciliation.routes.dependencies import get_on_outcome, get_today
 from app.modules.reconciliation.routes.reconciliation_routes import router
-from app.modules.reconciliation.tests.conftest import RUN_DATE
+from app.modules.reconciliation.tests.conftest import RUN_DATE, insert_row
 from app.modules.reconciliation.tests.routes.support import caller
 from app.shared.auth.dependencies import get_current_user
 from app.shared.database.dependencies import get_db
@@ -54,5 +56,20 @@ def make_client(session, route_outcomes):
 
 
 @pytest.fixture
-def admin_client(make_client, world):
-    return make_client(caller("Admin"))
+def admin_id(session, world):
+    """A real Admin users row: the routes write the admin's id into each
+    audit record (performed_by_user_id is a foreign key to users.id)."""
+    return insert_row(
+        session,
+        "users",
+        role="Admin",
+        full_name="Test Admin",
+        phone_number="01000000099",
+        email="admin@example.com",
+        password_hash="test-password-hash",
+    )
+
+
+@pytest.fixture
+def admin_client(make_client, admin_id):
+    return make_client(caller("Admin", user_id=admin_id))

@@ -71,6 +71,14 @@ def history(session, payment_id):
     ).all()
 
 
+def assert_aware_and_recent(moment):
+    """A timezone-aware time within one minute of now, whatever time zone
+    the PostgreSQL server returns it in (CI runs in UTC, a local server may
+    run in Cairo time). Subtracting aware times compares the real instant."""
+    assert moment.tzinfo is not None
+    assert abs(datetime.now(UTC) - moment) < timedelta(minutes=1)
+
+
 def count(session, model):
     return session.scalar(select(func.count()).select_from(model))
 
@@ -160,8 +168,7 @@ def test_the_first_history_row_is_written_on_creation(
     assert len(rows) == 1
     assert rows[0].from_state is None
     assert rows[0].to_state == "Initiated"
-    assert rows[0].changed_at.tzinfo is not None
-    assert rows[0].changed_at.utcoffset() == timedelta(0)
+    assert_aware_and_recent(rows[0].changed_at)
     assert isinstance(rows[0].trigger_source, str)
     assert 0 < len(rows[0].trigger_source) <= 60  # NOT NULL, VARCHAR(60)
 
@@ -408,8 +415,7 @@ def test_every_allowed_transition_writes_exactly_one_history_row(
     assert (move.from_state, move.to_state) == (src, dst)
     assert move.trigger_source == "system:test"
     assert move.reason == "a reason"
-    assert move.changed_at.tzinfo is not None
-    assert move.changed_at.utcoffset() == timedelta(0)
+    assert_aware_and_recent(move.changed_at)
 
 
 def test_reason_is_optional_and_stored_as_null(session, customer, biller_service):

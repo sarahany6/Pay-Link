@@ -2,7 +2,11 @@
 
 The routes only translate HTTP to the reconciliation services
 (import_settlement_file, reconcile) and back; the rules live there. Each
-writing route commits its request's session; the services never commit.
+writing route records one audit record (record_audit: who "admin:<id>",
+why a fixed text, because these routes have no reason field) and then
+commits its request's session, so the change and its audit record are
+stored together or not at all; the services never commit. A refused write
+stores nothing and audits nothing.
 
 Status codes: 201 file stored, 200 report, 422 bad file (detail lists every
 problem) or bad query, 409 file name already sent by the biller, 404 unknown
@@ -16,6 +20,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
+from app.modules.accounts_wallet import User
+from app.modules.accounts_wallet.services import record_audit
 from app.modules.biller_catalog import get_biller
 from app.modules.payment_processing import PaymentOutcome, notify_safely
 from app.modules.reconciliation.exceptions import (
@@ -50,9 +56,7 @@ ADMIN_ROLE = "Admin"
 router = APIRouter(prefix="/admin/reconciliation", tags=["Admin - Reconciliation"])
 
 DBSession = Annotated[Session, Depends(get_db)]
-# The checked caller is not used, so it is typed as object: no other module's
-# model is needed here.
-AdminCaller = Annotated[object, Depends(require_role(ADMIN_ROLE))]
+AdminCaller = Annotated[User, Depends(require_role(ADMIN_ROLE))]
 CsvBody = Annotated[str, Depends(read_csv_body)]
 Today = Annotated[date, Depends(get_today)]
 OnOutcome = Annotated[Callable[[PaymentOutcome], None], Depends(get_on_outcome)]
@@ -63,6 +67,11 @@ FileId = Annotated[int, Path(gt=0, description="The settlement file's id.")]
 BILLER_NOT_FOUND = "Biller not found"
 FILE_NOT_FOUND = "Settlement file not found"
 NOT_RECONCILED = "Settlement file has not been reconciled yet"
+
+UPLOAD_ACTION = "AdminUploadSettlementFile"
+UPLOAD_WHY = "settlement file uploaded"
+RECONCILE_ACTION = "AdminReconcileSettlementFile"
+RECONCILE_WHY = "settlement reconciled"
 
 ACCESS = {
     401: {"description": "No valid token."},
@@ -82,6 +91,17 @@ CSV_BODY = {
 
 
 # ---- helpers ------------------------------------------------------------------------------
+def _audit(db: Session, admin: User, action: str, why: str) -> None:
+    """One audit record for the admin's action; the route commits it with the change."""
+    record_audit(
+        db,
+        action=action,
+        who=f"admin:{admin.id}",
+        why=why,
+        performed_by_user_id=admin.id,
+    )
+
+
 def _file_response(settlement_file: SettlementFile) -> SettlementFileResponse:
     return SettlementFileResponse(
         id=settlement_file.id,
@@ -150,6 +170,7 @@ def upload_settlement_file(
     except SettlementFileAlreadyImported as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     response = _file_response(settlement_file)
+    _audit(db, admin, UPLOAD_ACTION, UPLOAD_WHY)
     db.commit()
     announce(response.id)
     return response
@@ -166,7 +187,8 @@ def reconcile_settlement_file(
 ) -> ReportResponse:
     """Compare the file with PayLink's payments and resolve its Unknown payments.
 
-    A file already reconciled returns its first report; nothing is written again.
+    A file already reconciled returns its first report; nothing is written
+    again except a new audit record (the admin asked again).
     The customers of the payments it completed or failed are notified after
     the commit.
     """
@@ -176,6 +198,7 @@ def reconcile_settlement_file(
     except SettlementFileNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND) from error
     response = _report_response(db, report)
+    _audit(db, admin, RECONCILE_ACTION, RECONCILE_WHY)
     db.commit()
     for outcome in resolved:
         notify_safely(on_outcome, outcome)

@@ -4,6 +4,7 @@ from app.modules.notifications.events import PaymentOutcomeEvent
 from app.modules.notifications.observers import PushObserver, SmsObserver
 from app.modules.notifications.providers import FakeProvider
 from app.modules.notifications.publisher import PaymentEventPublisher
+from app.modules.notifications.tests.fakes import FakeSessionFactory
 
 
 def make_event(outcome="Completed", reason=None):
@@ -82,3 +83,47 @@ def test_outcomes_without_a_message_are_ignored():
     publisher.publish(make_event("Initiated"))
 
     assert sms.sent == []
+
+
+# ---- with a session factory: every result is saved in the notifications table ----
+
+
+def test_with_a_session_factory_the_sms_result_is_saved_and_committed():
+    factory = FakeSessionFactory()
+    observer = SmsObserver(FakeProvider(is_down=True), phone_of, session_factory=factory)
+
+    observer.update(make_event())
+
+    assert len(factory.sessions) == 1  # one short session for this message
+    [row] = factory.saved
+    assert (row.channel, row.status, row.attempts) == ("SMS", "Undelivered", 3)
+    assert (row.payment_id, row.customer_id) == (1, 1)
+    assert "PAY-001" in row.message
+
+
+def test_with_a_session_factory_a_sent_push_is_saved_as_sent():
+    factory = FakeSessionFactory()
+    observer = PushObserver(FakeProvider(), phone_of, session_factory=factory)
+
+    observer.update(make_event())
+
+    [row] = factory.saved
+    assert (row.channel, row.status, row.attempts) == ("Push", "Sent", 1)
+
+
+def test_with_a_session_factory_nothing_is_kept_in_memory():
+    """In the worker the observer lives for days, so a list would grow forever."""
+    observer = SmsObserver(FakeProvider(), phone_of, session_factory=FakeSessionFactory())
+
+    observer.update(make_event())
+
+    assert observer.results == []
+
+
+def test_with_a_session_factory_an_ignored_outcome_opens_no_session():
+    factory = FakeSessionFactory()
+    observer = SmsObserver(FakeProvider(), phone_of, session_factory=factory)
+
+    observer.update(make_event("Initiated"))
+
+    assert factory.sessions == []
