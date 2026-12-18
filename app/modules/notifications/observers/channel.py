@@ -1,4 +1,12 @@
-"""One observer per channel: it turns an event into a message and sends it."""
+"""One observer per channel: it turns an event into a message and sends it.
+
+With a session_factory (the app and the worker), every message is saved in the
+notifications table through send_notification, in its own short session that
+is committed at once. It never uses the payment's session, so a notification
+can never change or block a payment.
+
+Without one (unit tests), the result is only kept in self.results.
+"""
 
 from collections.abc import Callable
 
@@ -27,6 +35,8 @@ class ChannelObserver:
         self._provider = provider
         self._recipient_for = recipient_for
         self._session_factory = session_factory
+        # Filled only without a session_factory; with one it stays empty, so it
+        # cannot grow forever in the long-running worker.
         self.results: list[AttemptOutcome] = []
 
     def update(self, event: PaymentOutcomeEvent) -> None:

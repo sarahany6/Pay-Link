@@ -91,7 +91,9 @@ def get_on_outcome() -> OnOutcome:
     notifications worker (app/worker.py) sends the messages; the direct path is
     only the fallback for a broker that is down. Without it, the app sends them
     itself. FakeProvider is the only provider Notifications has; a real SMS or
-    push sender replaces it here and in app/worker.py.
+    push sender replaces it here and in app/worker.py. Both paths save every
+    notification in the notifications table, each in its own SessionLocal
+    session, never in the payment's transaction.
     """
     direct = build_on_outcome(
         provider=FakeProvider(),
