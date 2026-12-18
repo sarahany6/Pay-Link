@@ -16,6 +16,12 @@ _EXPORTS = {
     "AccountBlocked": ("exceptions", "AccountBlocked"),
     "InsufficientFunds": ("exceptions", "InsufficientFunds"),
 
+    # Errors of the verification service (the admin routes translate them)
+    "AlreadyVerified": ("exceptions", "AlreadyVerified"),
+    "CustomerNotFound": ("exceptions", "CustomerNotFound"),
+    "InvalidDailyLimit": ("exceptions", "InvalidDailyLimit"),
+    "VerificationLevelNotFound": ("exceptions", "VerificationLevelNotFound"),
+
     # Account service
     "register_customer": ("account_service", "register_customer"),
 
@@ -36,6 +42,11 @@ _EXPORTS = {
     "get_refund": ("refund_service", "get_refund"),
     "reject_refund": ("refund_service", "reject_refund"),
     "request_refund": ("refund_service", "request_refund"),
+
+    # Verification service (admin: upgrade a customer, edit a daily limit)
+    "VerificationLevelLimit": ("verification_service", "VerificationLevelLimit"),
+    "set_daily_limit": ("verification_service", "set_daily_limit"),
+    "upgrade_to_verified": ("verification_service", "upgrade_to_verified"),
 
     # Top-up service
     "top_up": ("topup_service", "top_up"),
