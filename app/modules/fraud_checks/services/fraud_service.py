@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from app.modules.accounts_wallet.services import apply_velocity_block
 from app.modules.fraud_checks.repositories.fraud_repository import FraudRepository
 from app.modules.fraud_checks.rules.checks import (
     FraudDecision,
@@ -21,6 +22,23 @@ class CustomerNotFoundError(LookupError):
 
 class CustomerVerificationLevelMissingError(LookupError):
     """The requested customer has no verification level."""
+
+
+def _effective_blocked_until(customer) -> datetime | None:
+    """When the account's block ends, counting support and velocity blocks.
+
+    A support block with a reason but no end date has no end (None). Without
+    this, a velocity block (which only fills velocity_blocked_until) would look
+    like a block that never expires.
+    """
+    if customer.blocked_until is None and customer.block_reason is not None:
+        return None
+    ends = [
+        end
+        for end in (customer.blocked_until, customer.velocity_blocked_until)
+        if end is not None
+    ]
+    return max(ends) if ends else None
 
 
 class FraudService:
@@ -48,7 +66,12 @@ class FraudService:
         start = local_start.astimezone(UTC)
         end = local_end.astimezone(UTC)
 
-        paid_today = repository.get_paid_today(request.customer_id, start, end)
+        paid_today = repository.get_paid_today(
+            request.customer_id,
+            start,
+            end,
+            exclude_payment_id=request.payment_id,
+        )
 
         velocity_windows = [
             rule.window_seconds
@@ -66,6 +89,8 @@ class FraudService:
                 exclude_payment_id=request.payment_id,
             )
 
+        blocked_until = _effective_blocked_until(customer)
+
         context = PaymentContext(
             amount=request.bill_amount,
             daily_limit=customer.verification_level.daily_limit,
@@ -73,6 +98,16 @@ class FraudService:
             recent_payment_times=recent_payment_times,
             now=request.now,
             account_status=customer.status,
-            blocked_until=customer.blocked_until,
+            blocked_until=blocked_until,
         )
-        return run_fraud_checks(rules, context)
+        decision = run_fraud_checks(rules, context)
+        if decision.block_until is not None:
+            # Save the block in the same session, without committing: the pay
+            # flow commits the Rejected payment and the block together.
+            apply_velocity_block(
+                session,
+                request.customer_id,
+                decision.block_until,
+                decision.reason or "velocity limit exceeded",
+            )
+        return decision

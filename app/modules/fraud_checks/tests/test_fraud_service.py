@@ -38,7 +38,9 @@ class FakeFraudRepository:
         self.recent_payment_times = recent_payment_times or []
         self.customer_calls: list[int] = []
         self.rules_calls = 0
-        self.paid_today_calls: list[tuple[int, datetime, datetime]] = []
+        self.paid_today_calls: list[
+            tuple[int, datetime, datetime, int | None]
+        ] = []
         self.recent_payment_times_calls: list[
             tuple[int, datetime, int | None]
         ] = []
@@ -52,9 +54,15 @@ class FakeFraudRepository:
         return self.rules
 
     def get_paid_today(
-        self, customer_id: int, start: datetime, end: datetime
+        self,
+        customer_id: int,
+        start: datetime,
+        end: datetime,
+        exclude_payment_id: int | None = None,
     ) -> Decimal:
-        self.paid_today_calls.append((customer_id, start, end))
+        self.paid_today_calls.append(
+            (customer_id, start, end, exclude_payment_id)
+        )
         return self.paid_today
 
     def get_recent_payment_times(
@@ -72,6 +80,18 @@ class FakeFraudRepository:
 @pytest.fixture
 def session() -> Mock:
     return Mock(spec=Session)
+
+
+@pytest.fixture
+def block_calls(monkeypatch) -> list[tuple]:
+    """Replace apply_velocity_block so no database is needed."""
+    calls: list[tuple] = []
+
+    def fake_apply(session, user_id, until, reason):
+        calls.append((session, user_id, until, reason))
+
+    monkeypatch.setattr(fraud_service_module, "apply_velocity_block", fake_apply)
+    return calls
 
 
 @pytest.fixture
@@ -260,7 +280,7 @@ def test_paid_today_uses_cairo_day_bounds_and_customer_id(
     FraudService().check_payment(session, request)
 
     assert repository.paid_today_calls == [
-        (request.customer_id, expected_start, expected_end)
+        (request.customer_id, expected_start, expected_end, request.payment_id)
     ]
     assert repository.recent_payment_times_calls == []
 
@@ -409,3 +429,100 @@ def test_check_payment_returns_fraud_decision_unchanged(
     result = FraudService().check_payment(session, make_request())
 
     assert result is expected
+
+
+def test_paid_today_excludes_current_payment(session, patch_repository):
+    repository = FakeFraudRepository(customer=make_customer())
+    patch_repository(repository)
+    request = make_request(payment_id=555)
+
+    FraudService().check_payment(session, request)
+
+    assert repository.paid_today_calls[0][3] == 555
+
+
+def test_velocity_rejection_saves_block_in_same_session(
+    session, monkeypatch, patch_repository, block_calls
+):
+    repository = FakeFraudRepository(
+        customer=make_customer(), rules=make_required_rules()
+    )
+    patch_repository(repository)
+    block_until = NOW + timedelta(minutes=10)
+    decision = FraudDecision(
+        rejected=True,
+        reason="too many payments: account blocked for 10 minutes",
+        rule_type="VelocityLimit",
+        block_until=block_until,
+        rule_id=4,
+    )
+    monkeypatch.setattr(
+        fraud_service_module, "run_fraud_checks", lambda rules, context: decision
+    )
+
+    result = FraudService().check_payment(session, make_request())
+
+    assert result is decision
+    assert block_calls == [
+        (session, CUSTOMER_ID, block_until, decision.reason)
+    ]
+    session.commit.assert_not_called()
+
+
+def test_rejection_without_block_does_not_save_a_block(
+    session, monkeypatch, patch_repository, block_calls
+):
+    repository = FakeFraudRepository(
+        customer=make_customer(), rules=make_required_rules()
+    )
+    patch_repository(repository)
+    decision = FraudDecision(
+        rejected=True,
+        reason="daily limit exceeded",
+        rule_type="DailyLimit",
+        rule_id=3,
+    )
+    monkeypatch.setattr(
+        fraud_service_module, "run_fraud_checks", lambda rules, context: decision
+    )
+
+    FraudService().check_payment(session, make_request())
+
+    assert block_calls == []
+
+
+def test_allowed_payment_does_not_save_a_block(
+    session, patch_repository, block_calls
+):
+    repository = FakeFraudRepository(
+        customer=make_customer(), rules=make_required_rules()
+    )
+    patch_repository(repository)
+
+    result = FraudService().check_payment(session, make_request())
+
+    assert not result.rejected
+    assert block_calls == []
+
+
+def test_velocity_block_end_is_passed_as_blocked_until(
+    session, monkeypatch, patch_repository
+):
+    velocity_until = NOW + timedelta(minutes=10)
+    customer = make_customer(status="Blocked")
+    customer.block_reason = None
+    customer.velocity_blocked_until = velocity_until
+    customer.velocity_block_reason = "too many payments"
+    repository = FakeFraudRepository(customer=customer)
+    patch_repository(repository)
+    observed: dict[str, object] = {}
+
+    def run_checks(rules, context):
+        observed["context"] = context
+        return FraudDecision(rejected=False)
+
+    monkeypatch.setattr(fraud_service_module, "run_fraud_checks", run_checks)
+
+    FraudService().check_payment(session, make_request())
+
+    assert observed["context"].blocked_until == velocity_until

@@ -14,6 +14,9 @@ Checks run in this order, so the first problem found is the one reported:
 3. the target user (TargetUserNotFound, then InvalidTargetRole);
 4. the target's current status (AccountAlreadyBlocked / AccountNotBlocked).
 
+Every block and unblock also writes one audit record (record_audit) in the
+same transaction, so the change and its audit record are committed together.
+
 Transaction ownership: these functions only flush; the caller commits. The
 target row is locked (SELECT ... FOR UPDATE) so two support employees acting
 on the same account at the same time run one after the other.
@@ -28,6 +31,7 @@ from app.modules.accounts_wallet.models import User
 from app.modules.accounts_wallet.services.account_status_service import (
     expire_user_blocks,
 )
+from app.modules.accounts_wallet.services.audit_service import MAX_WHY, record_audit
 from app.modules.support.services.exceptions import (
     AccountAlreadyBlocked,
     AccountNotBlocked,
@@ -45,6 +49,9 @@ BLOCKED_STATUS = "Blocked"
 
 # The only roles Support may block or unblock.
 MANAGEABLE_ROLES = frozenset({CUSTOMER_ROLE, AGENT_ROLE})
+
+BLOCK_ACTION = "BlockAccount"
+UNBLOCK_ACTION = "UnblockAccount"
 
 MAX_REASON = 255  # users.block_reason VARCHAR(255)
 MAX_ID = 2**63 - 1  # users.id BIGINT
@@ -134,6 +141,23 @@ def _lock_target(session: Session, target_user_id: int) -> User:
     return _load_target(session, target_user_id, for_update=True)
 
 
+def _audit(
+    session: Session, *, action: str, actor: User, target_user_id: int, reason: str
+) -> None:
+    """Write the audit record: action, who = the support user, why = the reason.
+
+    The target id is put in front of the reason so the record says which
+    account was changed. The text is cut to the audit_records.why size.
+    """
+    record_audit(
+        session,
+        action=action,
+        who=f"support:{actor.id}",
+        why=f"user {target_user_id}: {reason}"[:MAX_WHY],
+        performed_by_user_id=actor.id,
+    )
+
+
 def _expire_target_before_lock(
     session: Session,
     target_user_id: int,
@@ -188,6 +212,13 @@ def block_account(
     target.blocked_until = blocked_until
     target.block_reason = reason
     session.flush()
+    _audit(
+        session,
+        action=BLOCK_ACTION,
+        actor=actor,
+        target_user_id=target_user_id,
+        reason=reason,
+    )
     return target
 
 
@@ -218,6 +249,9 @@ def unblock_account(
     if not has_support_block:
         raise AccountNotBlocked(f"user {target_user_id} has no Support block")
 
+    # unblock_account has no reason argument, so the audit reason is the block
+    # reason that is being cleared.
+    cleared_reason = target.block_reason or "support block removed"
     target.blocked_until = None
     target.block_reason = None
     has_velocity_block = (
@@ -226,4 +260,11 @@ def unblock_account(
     )
     target.status = BLOCKED_STATUS if has_velocity_block else ACTIVE_STATUS
     session.flush()
+    _audit(
+        session,
+        action=UNBLOCK_ACTION,
+        actor=actor,
+        target_user_id=target_user_id,
+        reason=f"unblocked, block reason was: {cleared_reason}",
+    )
     return target

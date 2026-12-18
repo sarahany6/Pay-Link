@@ -48,6 +48,9 @@ _EXPORTS = {
     "set_daily_limit": ("verification_service", "set_daily_limit"),
     "upgrade_to_verified": ("verification_service", "upgrade_to_verified"),
 
+    # Velocity block (used by Fraud Checks)
+    "apply_velocity_block": ("velocity_block_service", "apply_velocity_block"),
+
     # Top-up service
     "top_up": ("topup_service", "top_up"),
 
