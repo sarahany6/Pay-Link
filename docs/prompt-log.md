@@ -2,6 +2,9 @@
 
 | **Author** | **Stage** | **Tool** | **Prompt** | **Summay of answer** | **Verdict** |
 | --- | --- | --- | --- | --- | --- |
+
+//phase 1
+
 | Reem Hussein | Requirements | Claude | I'm building PayLink (the brief is attached).My actors are Customer, Agent, Admin, Support Employee, Biller System, SMS/Push Provider and Scheduler. Write user stories for the requirements, with Given/When/Then acceptance criteria using the numbers from the brief. Also cover the 8 hard cases from section 2.7 | The AI wrote 34 user stories with Given/When/Then. The 8 hard cases were merged inside normal stories | Fixed: I asked for 28 core stories with titles and the 8 hard cases as separate stories |
 
 | Reem Hussein | Requirements | Claude | Add the not enough balance case to US-9, the Unknown payment outcome to US-11, and the refund rejected or failed cases to US-27 | The AI added the three cases to US-9, US-11 and US-27 | Accepted |
@@ -33,6 +36,7 @@
 
 | Rahma Ahmed | Design | Claude Sonnet 5.5 | Revise the Refund a Failed Payment Sequence Diagram with this correction only. Keep everything else unchanged. 1. Trigger (c), reconciliation (US-26, Brief section 2.2 step 9): the diagram has Reconciliation call BillerIntegration.findPayment and ElectroCo statusInquiry for one payment (messages 10 to 13). Reconciliation does not work this way. Replace trigger (c) with: the Scheduler starts the nightly reconciliation job (Scheduler calls Reconciliation); Reconciliation reads the settlement file that ElectroCo sent, compares it with PayLink's payments, and records the differences in the reconciliation report. For an Unknown payment that is NOT listed in the settlement file, Reconciliation sends failedEvent(reference, who = Reconciliation, why = reason code) to PaymentProcessing, exactly as before. Everything after the failedEvent (guard, Failed, release, Refunded, notification) stays unchanged. Return the full PlantUML code in one code block, then a short list of exactly what changed. | Produced the full code with the fixed trigger c | Accepted |
 
+// Phase 2
 
 | 2026-12-10, 2026-12-14, 2026-12-15 | Member 1 | Phase 2: payment life cycle (State pattern) | Claude | Three task prompts: the state machine (10 Dec), transition() (13-14 Dec), payment outcomes (15 Dec); shortened text in docs/patterns/state.md, section 3 | c1f3775: PaymentState (allowed_next, transition_to), one class per state, state_for (ValueError for an unknown name), five doubts listed by the AI; 39f1e64: create_payment and transition each built the history row; 80f266c: complete_payment / fail_payment, with the state names typed again as strings | Accepted with fixes: relative imports → full paths before committing c1f3775; extra PaymentState export kept (harmless); duplicate history-row code → one helper _write_state_change (c0b2416); state names taken from the state classes and an unused return value removed (a3c5ed7); 50cc21c's AI-written message does not mention its 57 lines of tests (not changed, already on main); "state objects are never equal" and "one error for two mistakes" accepted, the second fixed by a test. See the critique in docs/patterns/state.md |
 
