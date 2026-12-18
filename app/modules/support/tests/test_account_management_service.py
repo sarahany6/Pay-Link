@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import sessionmaker
 
-from app.modules.accounts_wallet.models import User
+from app.modules.accounts_wallet.models import AuditRecord, User
 from app.modules.accounts_wallet.services import account_status_service
 from app.modules.support.services import account_management_service
 from app.modules.support.services.account_management_service import (
@@ -509,3 +509,49 @@ def test_every_error_is_a_support_module_error(error):
 
 def test_invalid_block_data_is_also_a_value_error():
     assert issubclass(InvalidBlockData, ValueError)
+
+
+# ------------------------------------------------------------------- audit records
+def audit_rows(session):
+    return session.scalars(select(AuditRecord).order_by(AuditRecord.id)).all()
+
+
+def test_block_writes_one_audit_record(session, support, customer, block_until):
+    do_block(session, support, customer.id, block_until, reason="Fraud report")
+
+    (record,) = audit_rows(session)
+    assert record.action == "BlockAccount"
+    assert record.who == f"support:{support.id}"
+    assert record.performed_by_user_id == support.id
+    assert record.why == f"user {customer.id}: Fraud report"
+
+
+def test_unblock_writes_one_audit_record(session, support, blocked_customer):
+    reason = blocked_customer.block_reason
+
+    do_unblock(session, support, blocked_customer.id)
+
+    (record,) = audit_rows(session)
+    assert record.action == "UnblockAccount"
+    assert record.who == f"support:{support.id}"
+    assert record.performed_by_user_id == support.id
+    assert str(blocked_customer.id) in record.why
+    assert reason in record.why
+
+
+def test_audit_why_is_cut_to_255_characters(session, support, customer, block_until):
+    do_block(session, support, customer.id, block_until, reason="x" * 255)
+
+    (record,) = audit_rows(session)
+    assert len(record.why) == 255
+
+
+def test_failed_block_and_unblock_write_no_audit_record(
+    session, support, customer, block_until
+):
+    with pytest.raises(AccountNotBlocked):
+        do_unblock(session, support, customer.id)
+    with pytest.raises(InvalidBlockData):
+        do_block(session, support, customer.id, block_until, reason="  ")
+
+    assert audit_rows(session) == []

@@ -9,6 +9,9 @@ from app.modules.payment_processing.models.payment import Payment
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+# Payment states whose amount already counts against the daily limit.
+DAILY_LIMIT_STATES = ("FundsHeld", "SentToBiller", "Unknown", "Completed")
+
 
 class FraudRepository:
     def __init__(self, session: Session) -> None:
@@ -27,16 +30,27 @@ class FraudRepository:
         )
 
     def get_paid_today(
-        self, customer_id: int, start: datetime, end: datetime
+        self,
+        customer_id: int,
+        start: datetime,
+        end: datetime,
+        exclude_payment_id: int | None = None,
     ) -> Decimal:
-        total = self._session.scalar(
-            select(func.sum(Payment.bill_amount)).where(
-                Payment.customer_id == customer_id,
-                Payment.state == "Completed",
-                Payment.created_at >= start,
-                Payment.created_at < end,
-            )
+        """Sum bill amounts that count against today's daily limit.
+
+        Payments still waiting for the biller (FundsHeld, SentToBiller,
+        Unknown) count as well as Completed ones. The payment being checked
+        already exists as Initiated, so it is excluded by id.
+        """
+        statement = select(func.sum(Payment.bill_amount)).where(
+            Payment.customer_id == customer_id,
+            Payment.state.in_(DAILY_LIMIT_STATES),
+            Payment.created_at >= start,
+            Payment.created_at < end,
         )
+        if exclude_payment_id is not None:
+            statement = statement.where(Payment.id != exclude_payment_id)
+        total = self._session.scalar(statement)
         return Decimal("0.00") if total is None else total
 
     def get_recent_payment_times(

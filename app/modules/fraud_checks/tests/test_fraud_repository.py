@@ -74,7 +74,7 @@ def test_get_rules_returns_active_and_inactive_rows(session):
     assert {rule.id for rule in rules} == {active_rule.id, inactive_rule.id}
 
 
-def test_get_paid_today_sums_completed_bills_in_half_open_customer_range(
+def test_get_paid_today_sums_counted_bills_in_half_open_customer_range(
     session, customer, other_customer, biller_service
 ):
     start = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
@@ -132,7 +132,86 @@ def test_get_paid_today_sums_completed_bills_in_half_open_customer_range(
     assert total == Decimal("300.00")
 
 
-def test_get_paid_today_returns_zero_when_no_completed_payments_match(
+def test_get_paid_today_counts_payments_still_waiting_for_the_biller(
+    session, customer, biller_service
+):
+    start = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    for sequence, state in enumerate(
+        ("FundsHeld", "SentToBiller", "Unknown", "Completed"), start=20
+    ):
+        add_payment(
+            session,
+            customer.id,
+            biller_service.id,
+            sequence,
+            state=state,
+            created_at=start + timedelta(hours=1),
+            bill_amount=Decimal("100.00"),
+        )
+
+    total = FraudRepository(session).get_paid_today(customer.id, start, end)
+
+    assert total == Decimal("400.00")
+
+
+def test_get_paid_today_ignores_initiated_rejected_failed_and_refunded(
+    session, customer, biller_service
+):
+    start = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    for sequence, state in enumerate(
+        ("Initiated", "Rejected", "Failed", "Refunded"), start=30
+    ):
+        add_payment(
+            session,
+            customer.id,
+            biller_service.id,
+            sequence,
+            state=state,
+            created_at=start + timedelta(hours=1),
+            bill_amount=Decimal("100.00"),
+        )
+
+    total = FraudRepository(session).get_paid_today(customer.id, start, end)
+
+    assert total == Decimal("0.00")
+
+
+def test_get_paid_today_excludes_the_payment_being_checked(
+    session, customer, biller_service
+):
+    start = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    earlier = add_payment(
+        session,
+        customer.id,
+        biller_service.id,
+        40,
+        state="SentToBiller",
+        created_at=start + timedelta(hours=1),
+        bill_amount=Decimal("100.00"),
+    )
+    current = add_payment(
+        session,
+        customer.id,
+        biller_service.id,
+        41,
+        state="FundsHeld",
+        created_at=start + timedelta(hours=2),
+        bill_amount=Decimal("250.00"),
+    )
+
+    repository = FraudRepository(session)
+
+    assert repository.get_paid_today(customer.id, start, end) == Decimal("350.00")
+    assert repository.get_paid_today(
+        customer.id, start, end, exclude_payment_id=current.id
+    ) == Decimal("100.00")
+    assert earlier.id != current.id
+
+
+def test_get_paid_today_returns_zero_when_no_counted_payments_match(
     session, customer, biller_service
 ):
     start = datetime(2026, 12, 15, 0, 0, tzinfo=UTC)
