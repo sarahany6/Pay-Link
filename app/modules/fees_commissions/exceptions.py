@@ -18,3 +18,7 @@ class InvalidCommission(FeesCommissionsError):
 
 class CommissionAlreadyRecorded(FeesCommissionsError):
     """The payment already has a commission, or the ledger row is already used by one."""
+
+
+class InvalidFeeRule(FeesCommissionsError, ValueError):
+    """A fee rule edit the fee strategies or the fee_rules table cannot accept."""

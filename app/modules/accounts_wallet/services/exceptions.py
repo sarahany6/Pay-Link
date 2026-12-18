@@ -119,3 +119,15 @@ class RefundNotApproved(WalletModuleError):
 
 class RefundDecisionNotAllowed(WalletModuleError):
     """Only an active SupportEmployee can approve or reject a refund."""
+
+
+class CustomerNotFound(WalletModuleError):
+    """No Customer has this id (unknown id, or the user has another role)."""
+
+
+class AlreadyVerified(WalletModuleError):
+    """The customer already has the Verified level."""
+
+
+class InvalidDailyLimit(WalletModuleError, ValueError):
+    """A daily limit that is not a positive Decimal with at most 2 places."""

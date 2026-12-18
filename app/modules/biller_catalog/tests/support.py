@@ -1,9 +1,12 @@
 """Helpers for the Biller Catalog tests: billers and services written with the
-module's own models, and a stand-in for the logged-in user."""
+module's own models, rows of other modules written with plain SQL
+(insert_row), and a stand-in for the logged-in user."""
 
 from decimal import Decimal
 from itertools import count
 from types import SimpleNamespace
+
+from sqlalchemy import text
 
 from app.modules.biller_catalog import Biller, BillerService
 
@@ -40,6 +43,14 @@ def add_service(
     session.add(service)
     session.flush()
     return service
+
+
+def insert_row(session, table, **values):
+    """Insert one row with plain SQL and return its id (names come from the test)."""
+    columns = ", ".join(values)
+    placeholders = ", ".join(f":{name}" for name in values)
+    statement = text(f"INSERT INTO {table} ({columns}) VALUES ({placeholders}) RETURNING id")
+    return session.execute(statement, values).scalar_one()
 
 
 def caller(role):

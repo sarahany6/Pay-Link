@@ -73,10 +73,8 @@ def topupnet_callback(payload: dict):
 
 The prompts I sent in this chat, in order:
 
-1. "What do I need to do as Member 3, step by step, so I can finish today?" (with the team brief PDF attached).
-2. "Give me the codes of the first 5 phases and how to make everything in detail."
-3. "What can be improved?" (after the ElectroCo adapter passed its tests, asking what to refactor).
-4. Must-fix review, pasted as three findings:
+1. "What can be improved?" (after the ElectroCo adapter passed its tests, asking what to refactor).
+2. Must-fix review, pasted as three findings:
    - "AquaCo marks unclear answers as FAILED. Anything that parses as XML but isn't `<Status>OK</Status>` becomes FAILED. FAILED releases the hold, so if AquaCo actually processed the payment, PayLink refunds the customer. It also contradicts base.py, which says an unclear answer is UNKNOWN."
    - "The callback endpoint has no authentication. POST /callbacks/topupnet returns 200, so anyone can complete any payment. A status that is a list also crashes with a 500 (unhashable dict key)."
    - "The account number goes raw into the URL path. An account of 123/../../admin/mode makes the adapter call /admin/mode on the biller."
